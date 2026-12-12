@@ -24,6 +24,27 @@
   - 同步页显示警示卡并提供「用当前主密码重新上传」一键操作，上传后提示自动消失
   - 采用状态判定而非「改密时弹一次」，因此也覆盖改密时未配置 WebDAV、断网、上传失败等情况
 
+## [4.0.2] - 2026-12-12
+
+> ⚠ 本 tag 同时包含 v4.0.1 之后尚未单独发版的 P1–P4 工作（存储加固 / DEK-KEK / 墓碑与格式闸门 /
+> `vaultly_core` 抽取）。其中**本地数据与云端备份格式 v1 → v2 不可回退**，升级后请把所有设备
+> 一起升级再同步，详见下方 [未发布] 一节。
+
+### 修复
+- **「新建」按钮被 UI 重构弄丢**：保险库主页的 FAB 在分组卡片重构后落到了分支页面的 Scaffold 里
+  - 外层 Shell 是 `extendBody: true` + 毛玻璃标签栏（74 + 安全区），分支页的 FAB 只离屏幕底 16，
+    整颗按钮被标签栏压在下面——不是删了，是根本看不见
+  - FAB 移到带 `bottomNavigationBar` 的 Shell Scaffold，由 Flutter 自动抬到标签栏之上；
+    同时补回「新建」文字（只有图标时用户找不到入口），并去掉滚动隐藏（滑一下按钮就没了）
+- **TOTP 扫码入口消失**：架构重构时 `qr_scanner_page.dart` 被删除，
+  工具页的「扫码添加 TOTP」退化成直接打开新建表单，`mobile_scanner` 成了没人调用的空依赖
+  - 恢复扫码页（`totp_qr_scanner_page.dart`）：相机取景框、闪光灯、扫到非 TOTP 二维码就地提示重试、
+    相机不可用/无权限时给「手动填写」出口
+  - 工具页「扫码添加 TOTP」真正调起扫码，扫完带着 otpauth 结果进入新建登录条目，自动填密钥与标题
+  - 新建/编辑登录条目的「TOTP 密钥」字段加扫码按钮，可随时扫码回填
+  - `TOTPService.parseOTPAuthURI` 加固：兼容 label 带 URL 编码、`Issuer:account` 与 query `issuer` 并存、
+    只接受 `otpauth://totp`；补 `test/totp_scan_parse_test.dart`
+
 ## [未发布]
 
 ### 新增
