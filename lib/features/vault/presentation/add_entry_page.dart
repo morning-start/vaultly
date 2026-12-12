@@ -6,6 +6,8 @@ import 'vault_providers.dart';
 import '../../../shared/widgets/section_card.dart';
 import '../../../shared/widgets/loading_button.dart';
 import '../../../features/tools/password_generator.dart';
+import '../../../features/tools/totp_service.dart';
+import '../../../shared/widgets/app_toast.dart';
 import 'widgets/type_picker.dart';
 import '../../../ui/theme/tokens.dart';
 import '../../../ui/theme/vaultly_colors.dart';
@@ -27,7 +29,15 @@ class AddEntryPage extends ConsumerStatefulWidget {
   final String? entryId;
   final EntryType? initialEntryType;
 
-  const AddEntryPage({super.key, this.entryId, this.initialEntryType});
+  /// 扫码页回传的 TOTP 配置（otpauth），进入表单即预填，免去手抄密钥
+  final TOTPConfig? scannedTotp;
+
+  const AddEntryPage({
+    super.key,
+    this.entryId,
+    this.initialEntryType,
+    this.scannedTotp,
+  });
 
   @override
   ConsumerState<AddEntryPage> createState() => _AddEntryPageState();
@@ -54,10 +64,35 @@ class _AddEntryPageState extends ConsumerState<AddEntryPage> {
 
     _c.password.addListener(_updatePasswordStrength);
 
+    if (widget.scannedTotp != null) {
+      _applyScannedTotp(widget.scannedTotp!);
+    }
+
     if (widget.entryId != null) {
       _isEditing = true;
       _loadEntry();
     }
+  }
+
+  /// 把扫码结果写进 TOTP 密钥与标题
+  void _applyScannedTotp(TOTPConfig config) {
+    _c.totpSecret.text = config.secret;
+    final label = config.issuer.isNotEmpty ? config.issuer : config.accountName;
+    if (_c.title.text.isEmpty && label.isNotEmpty) {
+      _c.title.text = label;
+    }
+  }
+
+  /// 打开扫码页，识别成功即回填（失败/取消保持表单原样）
+  Future<void> _scanTotpQrCode() async {
+    final scanned = await context.push<TOTPConfig>('/scan-totp');
+    if (scanned == null || !mounted) return;
+
+    setState(() => _applyScannedTotp(scanned));
+    final label = scanned.issuer.isNotEmpty
+        ? scanned.issuer
+        : scanned.accountName;
+    AppToast.show(context, label.isEmpty ? '已填入 TOTP 密钥' : '已识别：$label');
   }
 
   @override
@@ -387,6 +422,7 @@ class _AddEntryPageState extends ConsumerState<AddEntryPage> {
             controllers: _c,
             passwordStrength: _passwordStrength,
             onPasswordChanged: () {},
+            onScanTotp: _scanTotpQrCode,
           ),
         ];
       case EntryType.bankCard:

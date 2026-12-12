@@ -8,6 +8,7 @@ import '../../../ui/theme/vaultly_colors.dart';
 import 'package:vaultly_core/vaultly_core.dart';
 import '../../vault/presentation/vault_providers.dart';
 import '../password_generator.dart';
+import '../totp_service.dart';
 
 /// 工具页（原型 tools.html）
 ///
@@ -94,8 +95,8 @@ class ToolsPage extends ConsumerWidget {
                   _QuickRow(
                     icon: Icons.qr_code_scanner_rounded,
                     title: '扫码添加 TOTP',
-                    subtitle: '扫描二维码，直接生成验证码',
-                    onTap: () => context.push('/add?type=login'),
+                    subtitle: '扫描验证器二维码，自动填入密钥',
+                    onTap: () => _scanTotp(context),
                   ),
                 ],
               ),
@@ -104,6 +105,13 @@ class ToolsPage extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  /// 扫码 → 带着 otpauth 结果进入新建登录条目（预填密钥与标题）
+  Future<void> _scanTotp(BuildContext context) async {
+    final scanned = await context.push<TOTPConfig>('/scan-totp');
+    if (scanned == null || !context.mounted) return;
+    context.push('/add?type=login', extra: scanned);
   }
 
   /// 统计弱密码 / 重复密码 / 90 天未更新，并给出问题条目摘要

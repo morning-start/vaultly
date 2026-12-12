@@ -23,6 +23,8 @@ import '../../features/settings/presentation/settings_page.dart';
 import '../../features/settings/presentation/auth_lock_bridge.dart';
 import '../../features/sync/presentation/webdav_config_page.dart';
 import '../../features/sync/presentation/webdav_sync_page.dart';
+import '../../features/tools/presentation/totp_qr_scanner_page.dart';
+import '../../features/tools/totp_service.dart';
 
 /// 应用路由配置
 ///
@@ -146,8 +148,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                   orElse: () => EntryType.login,
                 )
               : null;
-          return _slideUpPage(AddEntryPage(initialEntryType: type));
+          // 扫码结果（otpauth）直接带进表单，免去手抄密钥
+          final scanned = state.extra is TOTPConfig
+              ? state.extra as TOTPConfig
+              : null;
+          return _slideUpPage(
+            AddEntryPage(initialEntryType: type, scannedTotp: scanned),
+          );
         },
+      ),
+
+      // TOTP 二维码扫描页（全屏推入，扫码结果通过 pop 值回传）
+      GoRoute(
+        path: '/scan-totp',
+        pageBuilder: (context, state) =>
+            _slideUpPage(const TotpQrScannerPage()),
       ),
 
       // 条目详情页
@@ -218,6 +233,11 @@ class _HomeShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // FAB 必须放在这一层 Scaffold：它带 bottomNavigationBar，
+    // Flutter 会自动把 FAB 抬到底部标签栏之上；
+    // 放在各分支页面里会被 extendBody 的毛玻璃标签栏盖住（曾因此「消失」）。
+    final showAddButton = navigationShell.currentIndex == 0;
+
     return Scaffold(
       extendBody: true,
       body: navigationShell,
@@ -228,6 +248,10 @@ class _HomeShell extends StatelessWidget {
           initialLocation: index == navigationShell.currentIndex,
         ),
       ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+      floatingActionButton: showAddButton
+          ? _AddEntryFab(onTap: () => context.push('/add'))
+          : null,
     );
   }
 }
@@ -357,6 +381,72 @@ class _TabButton extends StatelessWidget {
               child: Text(spec.label),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 新建条目 FAB（图标 + 「新建」文案）
+///
+/// 只用图标时用户找不到入口，所以保留文字标签；
+/// 位置由外层 Scaffold 负责（自动浮在毛玻璃标签栏之上）。
+class _AddEntryFab extends StatelessWidget {
+  const _AddEntryFab({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(AppTokens.radiusL);
+
+    return Semantics(
+      button: true,
+      label: '新建条目',
+      child: Container(
+        height: AppTokens.fabSize,
+        decoration: BoxDecoration(
+          color: colorScheme.primary,
+          borderRadius: radius,
+          boxShadow: [
+            BoxShadow(
+              color: colorScheme.primary.withAlpha(90),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTokens.spaceL + 2,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.add_rounded,
+                    size: 22,
+                    color: colorScheme.onPrimary,
+                  ),
+                  const SizedBox(width: AppTokens.spaceXS + 2),
+                  Text(
+                    '新建',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: colorScheme.onPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

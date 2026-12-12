@@ -13,11 +13,15 @@ class LoginFormSection extends StatelessWidget {
   final int passwordStrength;
   final VoidCallback onPasswordChanged;
 
+  /// 扫码填入 TOTP 密钥（由宿主页注入，扫码页返回后回填）
+  final Future<void> Function()? onScanTotp;
+
   const LoginFormSection({
     super.key,
     required this.controllers,
     required this.passwordStrength,
     required this.onPasswordChanged,
+    this.onScanTotp,
   });
 
   Future<void> _showPasswordGenerator(BuildContext context) async {
@@ -83,10 +87,17 @@ class LoginFormSection extends StatelessWidget {
         const SizedBox(height: AppTokens.spaceL),
         TextFormField(
           controller: controllers.totpSecret,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'TOTP 密钥',
-            hintText: '用于双因素认证',
-            prefixIcon: Icon(Icons.timer),
+            hintText: '扫描验证器二维码，或手动粘贴密钥',
+            prefixIcon: const Icon(Icons.timer),
+            suffixIcon: onScanTotp == null
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.qr_code_scanner_rounded),
+                    onPressed: onScanTotp,
+                    tooltip: '扫码填入 TOTP 密钥',
+                  ),
           ),
         ),
         const SizedBox(height: AppTokens.spaceL),

@@ -33,27 +33,6 @@ class _VaultPageState extends ConsumerState<VaultPage> {
   final _scrollController = ScrollController();
   String _searchQuery = '';
   EntryType? _selectedFilter;
-  bool _fabVisible = true;
-  double _lastScrollOffset = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_onScroll);
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    final offset = _scrollController.offset;
-    final delta = offset - _lastScrollOffset;
-    if (delta.abs() < 4) return;
-
-    final shouldShow = delta < 0 || offset <= 0;
-    if (shouldShow != _fabVisible) {
-      setState(() => _fabVisible = shouldShow);
-    }
-    _lastScrollOffset = offset;
-  }
 
   @override
   void dispose() {
@@ -121,58 +100,13 @@ class _VaultPageState extends ConsumerState<VaultPage> {
     final isSearching = _searchQuery.isNotEmpty;
     final colorScheme = Theme.of(context).colorScheme;
 
+    // 新建入口由外层 Shell 的 Scaffold 提供（标签栏之上），
+    // 这里不再自带 FAB，避免被 extendBody 的标签栏遮住。
     return Scaffold(
       backgroundColor: colorScheme.bg,
       body: SafeArea(
         bottom: false,
         child: _buildBody(vaultState, syncState, entries, isSearching),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      floatingActionButton: _buildFab(colorScheme),
-    );
-  }
-
-  Widget _buildFab(ColorScheme colorScheme) {
-    return AnimatedScale(
-      scale: _fabVisible ? 1 : 0,
-      duration: AppTokens.animNormal,
-      curve: AppTokens.easeOutBack,
-      alignment: Alignment.bottomRight,
-      child: Container(
-        width: AppTokens.fabSize,
-        height: AppTokens.fabSize,
-        decoration: BoxDecoration(
-          color: colorScheme.primary,
-          borderRadius: BorderRadius.circular(AppTokens.radiusL),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withAlpha(115),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
-            ),
-            BoxShadow(
-              color: Colors.black.withAlpha(90),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(AppTokens.radiusL),
-            onTap: _navigateToAddEntry,
-            child: Semantics(
-              button: true,
-              label: '添加条目',
-              child: Icon(
-                Icons.add_rounded,
-                size: 26,
-                color: colorScheme.onPrimary,
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

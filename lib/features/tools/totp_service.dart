@@ -35,26 +35,40 @@ class TOTPService {
     return false;
   }
 
+  /// 解析 otpauth:// 二维码内容
+  ///
+  /// 兼容真实世界里的几种写法：
+  /// - `otpauth://totp/Issuer:account?secret=...&issuer=Issuer`（issuer 重复出现在 query 与 label）
+  /// - label 里带 URL 编码（空格、`:`、`@` 等）
+  /// - 只给 account、不给 issuer
+  /// 只接受 TOTP；HOTP 与普通网址一律返回 null，交给调用方提示。
   TOTPConfig? parseOTPAuthURI(String uri) {
     try {
-      if (!uri.startsWith('otpauth://totp/')) {
+      final parsedUri = Uri.tryParse(uri);
+      if (parsedUri == null ||
+          parsedUri.scheme.toLowerCase() != 'otpauth' ||
+          parsedUri.host.toLowerCase() != 'totp') {
         return null;
       }
 
-      final parsedUri = Uri.parse(uri);
-      final path = parsedUri.path;
       final query = parsedUri.queryParameters;
-
-      String? secret = query['secret'];
+      final secret = query['secret'];
       if (secret == null || secret.isEmpty) return null;
 
-      String issuer = query['issuer'] ?? '';
-      String accountName = path.substring(1);
+      // label 段：先去掉前导 '/'，再做 URL 解码
+      var label = parsedUri.path;
+      if (label.startsWith('/')) label = label.substring(1);
+      label = Uri.decodeComponent(label).trim();
 
-      if (issuer.isEmpty && accountName.contains(':')) {
-        final parts = accountName.split(':');
-        issuer = parts[0];
-        accountName = parts[1];
+      var issuer = (query['issuer'] ?? '').trim();
+      var accountName = label;
+
+      // label 形如「Issuer:account」时拆开；query 里已有 issuer 则以 query 为准
+      final separator = label.indexOf(':');
+      if (separator >= 0) {
+        final labelIssuer = label.substring(0, separator).trim();
+        accountName = label.substring(separator + 1).trim();
+        if (issuer.isEmpty) issuer = labelIssuer;
       }
 
       final digits = int.tryParse(query['digits'] ?? '') ?? _defaultDigits;
