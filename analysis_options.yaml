@@ -9,6 +9,14 @@
 # packages, and plugins designed to encourage good coding practices.
 include: package:flutter_lints/flutter.yaml
 
+analyzer:
+  # vaultly_core 是独立纯 Dart 包（ADR-006 R4），自带 analysis_options 与独立门禁：
+  # pr-check 的 core-test 用 `dart pub get` + `dart analyze --fatal-infos` + `dart test` 单独跑。
+  # 根目录 flutter analyze 不会解析它的 dev_dependencies（test 包），
+  # 不排除的话会对 packages/vaultly_core/test/* 误报 473 条 undefined_function，把发版卡死。
+  exclude:
+    - packages/vaultly_core/**
+
 linter:
   # The lint rules applied to this project can be customized in the
   # section below to disable rules from the `package:flutter_lints/flutter.yaml`
