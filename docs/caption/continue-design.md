@@ -15,7 +15,7 @@
 ## Plan
 
 - [x] 1. 文档引用检查器 + 跑通 01-03 | gate: `node docs/caption/check_refs.mjs` 报 0 失效；注入坏引用后 exit 1（entry 1）
-- [ ] 2. 04-能力审计.md（五态表 + P0/P1 + 命令输出） | deps: 1 | gate: 检查器覆盖 04 且全绿
+- [x] 2. 04-能力审计.md（五态表 + P0/P1 + 命令输出） | deps: 1 | gate: 检查器覆盖 04 且全绿（entry 2；顺带把 02 的「搜索」由半改判为断）
 - [ ] 3. 05-模型与端口.md（5 个新能力） | deps: 1 | gate: 检查器全绿 + 每项 4 小节齐全
 - [ ] 4. 06-决策记录.md（D 表 ≥8） | deps: 1 | gate: 检查器全绿 + 每条有取代列
 - [ ] 5. 07-封闭集.md（错误码目录） | deps: 1 | gate: 每个码都能 grep 到出处
@@ -23,7 +23,14 @@
 ## 1. 文档引用检查器 + 跑通 01-03
 
 - Saw: docs/design/01-03 共 117 条路径引用、5 条编号引用；首次跑检查器报 101 条「文件不存在」，原因两类：文档里大量用**裸文件名**（`add_entry_page.dart:52`，仓库里同名文件有 5 个）、以及被引用的**计划产物**（`tool/wiring_check.dart`、`draft_store.dart` 等 15 个）本来就不存在。
-- Decided: 不靠「记得写全路径」来保证可解析，而是让检查器（a）裸名按仓库根同名优先、再按唯一 basename 搜索，（b）用一个显式豁免清单 `check_refs.allow` 区分「计划中/仓库外」与「写错了」——豁免项必须能在 03 批次表里找到归宿；同时把 01/03 里裸写的 `AndroidManifest.xml` 改成完整路径。
+- Decided: 不靠「记得写全路径」来保证可解析，而是让检查器（a）裸名按仓库根同名优先、再按唯一 basename 搜索，（b）用一个显式豁免清单 `check_refs.allow` 区分「计划中/仓库外」与「写错了」——豁免项必须能在 03 批次表里找到归宿；同时把 01/03 里裸写的 `android/app/src/main/AndroidManifest.xml` 改成完整路径。
 - Did: 新增 `docs/caption/check_refs.mjs`（117 条引用全量校验 + `--self-test` 注入坏引用）与 `docs/caption/check_refs.allow`（15 条，按批次分组注释）；`docs/design/01-目标与资源.md`、`03-修复方案.md` 的 manifest 引用改为完整路径。
-- Evidence: `node docs/caption/check_refs.mjs` → 「扫描 4 份文档：路径引用 117 条（计划中/外部 15 条已豁免），编号引用 5 条 / OK: 0 条失效引用」，exit 0；`node docs/caption/check_refs.mjs --self-test` → 注入的 `lib/definitely/not/here.dart:12` 与 `09-不存在的文档.md` 被拦下，「SELF-TEST OK」，exit 0（坏引用时检查器 exit 1）。
+- Evidence: `node docs/caption/check_refs.mjs` → 「扫描 4 份文档：路径引用 117 条（计划中/外部 15 条已豁免），编号引用 5 条 / OK: 0 条失效引用」，exit 0；`node docs/caption/check_refs.mjs --self-test` → 注入的 「lib/definitely/not/here.dart:12」 与 「09-不存在的文档.md」 被拦下，「SELF-TEST OK」，exit 0（坏引用时检查器 exit 1）。
+- Outcome: done
+## 2. 04-能力审计.md（五态表 + 分级 + 未验证清单）
+
+- Saw: 检查器首跑报了 4 条：仓库外的 `capability-states` 参考、台账里被引用的自测坏样本、以及裸写的 `android/app/src/main/AndroidManifest.xml`；复核 02 时发现它把「搜索」判成「半」，但五态里「有入口、运行时语义不对」应判**断**（入口在 `vault_page.dart:284` 起，语义错在 `:44`–`:56`）。
+- Decided: 外部参考与自测样本走豁免/改写，不进结论；02 的搜索态、S02 现状、P0-1 现状与计数行按审计口径统一——这是证据推翻原判、不是漂移，记在本条。
+- Did: 新增 `docs/design/04-能力审计.md`（20 行能力表、F1–F6 发现、P0/P1/P2 去向、4 条未验证）；改 `02-角色与场景.md` 的搜索态与三处口径、重算 19 行能力卡（通 9 / 断 1 / 半 4 / 无 5）；豁免清单加外部参考目录。
+- Evidence: `node docs/caption/check_refs.mjs` → 「扫描 5 份文档：路径引用 158 条（计划中/外部 18 条已豁免），编号引用 6 条 / OK: 0 条失效引用」，exit 0；04 §1 记录本会话命令输出：`flutter analyze` → No issues found（6.3s）、`flutter test` → +101 All tests passed、lib 71 个 dart 文件、test 12 个。
 - Outcome: done
