@@ -18,9 +18,6 @@ import_page.dart
 bitwarden_importer.dart
 export_page.dart
 breach_checker.dart
-# 计划中、尚未创建的编号文档（创建后必须删掉对应行，棘轮只降不升）
-06-决策记录.md
-07-封闭集.md
 # 仓库外引用（product/audit/caption 智能体的参考文件）
 agents/audit/references/capability-states.md
 references/self-check.md
