@@ -102,6 +102,7 @@ function check() {
       const name = m[1];
       if (path.basename(file) === name) continue;
       crossRefs += 1;
+      if (planned(name, allow)) { skipped += 1; continue; }
       if (!fs.existsSync(path.join(designDir, name))) {
         failures.push(rel + ' -> ' + name + ' : 编号引用指向的文档不存在');
       }
