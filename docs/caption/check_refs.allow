@@ -1,0 +1,22 @@
+# 本文件是 check_refs.mjs 的豁免清单：只允许「计划中但尚未创建」的产物与「仓库外」的引用。
+# 一行一个 token（与文档里写的完全一致）；`*` 结尾表示前缀匹配。
+# 每条都要能被 03-修复方案.md 的批次表找到归宿，否则不许加进来。
+
+# 批 0 计划产物
+tool/wiring_check.dart
+tool/wiring_allowlist.yaml
+# 批 1–3 计划产物
+test/vault_search_test.dart
+security_settings_page.dart
+draft_store.dart
+# 批 4 计划产物
+android/app/src/main/.../VaultAutofillService.kt
+autofill_matcher.dart
+autofill_fill.dart
+# 批 5–7 计划产物
+import_page.dart
+bitwarden_importer.dart
+export_page.dart
+breach_checker.dart
+# 仓库外引用（product/caption 智能体的参考文件）
+references/self-check.md

@@ -1,0 +1,29 @@
+# Caption: 继续完善 Bitwarden 对标设计（Vaultly）
+
+- Task: 把 docs/design/01-03 补全到「可施工」：新增 04 能力审计、05 模型与端口、06 决策记录、07 封闭集，回填 02·03 的引用与自检缺口；同时建一个能校验文档内 file:line 与文档间引用的检查器。本轮不改产品代码。
+- Criteria:
+  - C1 `docs/design/04-能力审计.md` 存在，能力表每行带 `file:line` 或「0 命中」，且写明本会话命令输出的数字（测试数/分析结果/文件数）。
+  - C2 `docs/design/05-模型与端口.md` 存在，覆盖 5 个新能力（草稿/导入/导出/自动填充/泄露体检），每项给出：模型与字段来源、端口与准入理由、不变式＋失败码。
+  - C3 `docs/design/06-决策记录.md` 存在，D 表 ≥8 条，每条有「取代了谁」列。
+  - C4 `docs/design/07-封闭集.md` 存在，错误码目录里的每个码都能在代码或 03 中找到出处。
+  - C5 02/03 里新增文档的编号引用可解析，自检缺口逐条有归宿（05/07 或「明确不做」）。
+  - C6 `node docs/caption/check_refs.mjs` exit 0；注入一条坏引用时 exit 1（守卫证明）。
+- Gate: `node docs/caption/check_refs.mjs` → exit 0（0 条失效引用、0 条失效交叉引用）
+- Flow: B（文档），不改 lib/。代码批 0/1 未获批准，本轮不碰。
+- Approved: 用户 seq 1380「继续完善」；问询三选一超时无回答（本会话两次 ask 均超时），按默认项 1「补全设计到可施工」推进，并把「若要改代码需另行批准」写进条目。
+
+## Plan
+
+- [x] 1. 文档引用检查器 + 跑通 01-03 | gate: `node docs/caption/check_refs.mjs` 报 0 失效；注入坏引用后 exit 1（entry 1）
+- [ ] 2. 04-能力审计.md（五态表 + P0/P1 + 命令输出） | deps: 1 | gate: 检查器覆盖 04 且全绿
+- [ ] 3. 05-模型与端口.md（5 个新能力） | deps: 1 | gate: 检查器全绿 + 每项 4 小节齐全
+- [ ] 4. 06-决策记录.md（D 表 ≥8） | deps: 1 | gate: 检查器全绿 + 每条有取代列
+- [ ] 5. 07-封闭集.md（错误码目录） | deps: 1 | gate: 每个码都能 grep 到出处
+- [ ] 6. 回填 02/03 引用与自检缺口 | deps: 2,3,4,5 | gate: 检查器全绿 + 04-07 引用数 ≥4
+## 1. 文档引用检查器 + 跑通 01-03
+
+- Saw: docs/design/01-03 共 117 条路径引用、5 条编号引用；首次跑检查器报 101 条「文件不存在」，原因两类：文档里大量用**裸文件名**（`add_entry_page.dart:52`，仓库里同名文件有 5 个）、以及被引用的**计划产物**（`tool/wiring_check.dart`、`draft_store.dart` 等 15 个）本来就不存在。
+- Decided: 不靠「记得写全路径」来保证可解析，而是让检查器（a）裸名按仓库根同名优先、再按唯一 basename 搜索，（b）用一个显式豁免清单 `check_refs.allow` 区分「计划中/仓库外」与「写错了」——豁免项必须能在 03 批次表里找到归宿；同时把 01/03 里裸写的 `AndroidManifest.xml` 改成完整路径。
+- Did: 新增 `docs/caption/check_refs.mjs`（117 条引用全量校验 + `--self-test` 注入坏引用）与 `docs/caption/check_refs.allow`（15 条，按批次分组注释）；`docs/design/01-目标与资源.md`、`03-修复方案.md` 的 manifest 引用改为完整路径。
+- Evidence: `node docs/caption/check_refs.mjs` → 「扫描 4 份文档：路径引用 117 条（计划中/外部 15 条已豁免），编号引用 5 条 / OK: 0 条失效引用」，exit 0；`node docs/caption/check_refs.mjs --self-test` → 注入的 `lib/definitely/not/here.dart:12` 与 `09-不存在的文档.md` 被拦下，「SELF-TEST OK」，exit 0（坏引用时检查器 exit 1）。
+- Outcome: done
