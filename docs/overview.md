@@ -37,7 +37,7 @@ tags: [flutter, password-manager, security, cross-platform]
 - **多类型条目**: 登录凭证 / 银行卡 / 安全笔记 / 身份信息，字段级加密策略逐类型生效
 - **回收站与墓碑**: 删除标记化并参与同步，30 天保留期，可恢复/彻底删除
 - **收藏 / 文件夹 / 标签**: 快速访问与分类
-- **全局搜索**: 派生查询（搜索策略在 vaultly_core）
+- **全局搜索**: 当前只匹配标题与标签（`lib/features/vault/presentation/vault_page.dart:44`–`:56`）；按用户名/邮箱/网址/备注/正文的多字段策略已在 `lib/features/vault/presentation/vault_providers.dart:95` 写好但**尚未接线**，输入框提示文案超前于实现（详见 `docs/design/04-能力审计.md` 的 F1）
 
 ### 2.3 密码工具
 - **密码生成器**: 随机密码 / 密码短语 / PIN，可配置策略
