@@ -82,6 +82,41 @@ class AuthNotifier extends StateNotifier<AuthState> {
   /// 获取当前会话的主密码（仅内存态；生物识别解锁后可能为 null）
   String? get masterPassword => _masterPassword;
 
+  /// 解密失败时可回退的旧密钥（masterSecret）
+  ///
+  /// 仅当会话密钥已经是 DEK（与 masterSecret 不同）时返回非空。
+  /// 用于「DEK 已落盘、数据却没重加密」的中断迁移：拿它把数据读回来，
+  /// 而不是把用户锁在「保险库解密失败」外面。
+  Uint8List? fallbackMasterSecret() {
+    final secret = _masterSecret;
+    final current = _encryptionKey;
+    if (secret == null || current == null) return null;
+    if (secret.length == current.length) {
+      var same = true;
+      for (var i = 0; i < secret.length; i++) {
+        if (secret[i] != current[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return null;
+    }
+    return secret;
+  }
+
+  /// 回退成功后的善后：丢弃那个没有派上用场的 DEK
+  ///
+  /// 只有「用 masterSecret 已把数据读出来」之后才允许调用——此时数据仍是
+  /// 旧密钥加密，删 DEK 是安全的；下次解锁会重新走一遍完整迁移。
+  Future<void> discardStaleDek() async {
+    final secret = _masterSecret;
+    if (secret == null) return;
+    await _authService.clearWrappedDek();
+    _encryptionKey = secret;
+    keyRecacher?.call(secret);
+    debugPrint('Auth: 已丢弃未完成迁移的 DEK，下次解锁会重新迁移');
+  }
+
   /// 本机当前使用的 KDF 参数（写入云端备份文件头用）
   Future<KdfParams> currentKdfParams() => _authService.getKdfParams();
 

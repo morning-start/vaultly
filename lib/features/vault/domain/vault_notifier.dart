@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vaultly_core/vaultly_core.dart';
 import '../data/vault_service.dart';
@@ -29,6 +29,9 @@ class VaultState {
   /// 本次加载是否从写前备份恢复（主数据损坏）
   final bool recoveredFromBackup;
 
+  /// 本次加载是否因为「DEK 已落盘但数据没迁移完」而回退到旧密钥体系
+  final bool recoveredFromStaleDek;
+
   const VaultState({
     this.isLoaded = false,
     this.revision = 0,
@@ -36,6 +39,7 @@ class VaultState {
     this.allEntries = const [],
     this.error,
     this.recoveredFromBackup = false,
+    this.recoveredFromStaleDek = false,
   });
 
   /// 回收站内容（墓碑，按删除时间倒序）
@@ -55,6 +59,7 @@ class VaultState {
     List<VaultEntry>? allEntries,
     String? error,
     bool? recoveredFromBackup,
+    bool? recoveredFromStaleDek,
     bool clearError = false,
   }) => VaultState(
     isLoaded: isLoaded ?? this.isLoaded,
@@ -63,6 +68,7 @@ class VaultState {
     allEntries: allEntries ?? this.allEntries,
     error: clearError ? null : (error ?? this.error),
     recoveredFromBackup: recoveredFromBackup ?? this.recoveredFromBackup,
+    recoveredFromStaleDek: recoveredFromStaleDek ?? this.recoveredFromStaleDek,
   );
 }
 
@@ -75,10 +81,27 @@ class VaultState {
 class VaultNotifier extends StateNotifier<VaultState> {
   final VaultService _service;
 
-  VaultNotifier(this._service) : super(const VaultState());
+  /// 解密失败时的回退密钥提供方（旧密钥体系：masterSecret）
+  ///
+  /// ADR-006 R2 的迁移若在「DEK 已落盘、数据未重加密」之间被打断，
+  /// 下次解锁会拿 DEK 去解 masterSecret 密文，表现为「保险库解密失败」。
+  /// 拿到回退密钥就能把数据读回来，而不是把用户锁在门外。
+  final Uint8List? Function()? fallbackKeyProvider;
+
+  /// 回退成功后的善后（丢弃那个没派上用场的 DEK，让下次解锁重走迁移）
+  final Future<void> Function()? onFallbackSucceeded;
+
+  VaultNotifier(
+    this._service, {
+    this.fallbackKeyProvider,
+    this.onFallbackSucceeded,
+  }) : super(const VaultState());
 
   /// 是否已完成首次加载（供外部决定 unlock vs rotateKey）
   bool get isLoaded => state.isLoaded;
+
+  /// 上一次加载是否失败（失败时禁止按「已加载」处理，否则会把空列表写盘）
+  bool get hasLoadError => state.error != null;
 
   int get _nextRevision => state.revision + 1;
 
@@ -111,10 +134,56 @@ class VaultNotifier extends StateNotifier<VaultState> {
         error: null,
       );
     } on AppException catch (e) {
+      if (await _retryWithFallbackKey(e)) return;
       state = state.copyWith(isLoaded: true, error: e.message);
     } on Exception catch (e) {
       state = state.copyWith(isLoaded: true, error: e.toString());
     }
+  }
+
+  /// 解密失败时，用旧密钥体系（masterSecret）再读一次。
+  ///
+  /// 只在「当前会话密钥 ≠ 回退密钥」且错误码是 VAULT_DECRYPT_FAILED 时尝试；
+  /// 成功则说明数据仍由旧密钥加密（迁移被打断），此时丢弃那个没派上用场的
+  /// DEK 并保留回退密钥，下次解锁会重新走一遍完整迁移。
+  ///
+  /// 失败则原样返回 false，由调用方抛原错误——绝不因为「试过」就假装成功。
+  Future<bool> _retryWithFallbackKey(AppException cause) async {
+    final provider = fallbackKeyProvider;
+    if (provider == null) return false;
+    if (cause is! VaultException ||
+        cause.code != VaultException.codeDecryptFailed) {
+      return false;
+    }
+
+    final fallback = provider();
+    if (fallback == null) return false;
+
+    try {
+      _service.setEncryptionKey(fallback);
+      await _service.loadVault();
+    } catch (e) {
+      debugPrint('VaultNotifier: 回退旧密钥仍失败，保留原错误: $e');
+      return false;
+    }
+
+    debugPrint('VaultNotifier: 数据仍是旧密钥加密（迁移被打断），已回退并准备重建 DEK');
+    try {
+      await onFallbackSucceeded?.call();
+    } catch (e) {
+      debugPrint('VaultNotifier: 回退善后失败（不影响本次数据可读）: $e');
+    }
+
+    state = state.copyWith(
+      isLoaded: true,
+      revision: _nextRevision,
+      entries: _service.activeEntries,
+      allEntries: _service.entries,
+      recoveredFromBackup: _service.recoveredFromPrevious,
+      recoveredFromStaleDek: true,
+      error: null,
+    );
+    return true;
   }
 
   /// 写操作的统一包装：执行 → 失败回滚内存态 → 成功刷新快照。

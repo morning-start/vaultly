@@ -21,12 +21,20 @@ final vaultServiceProvider = Provider<VaultService>((ref) {
 final vaultNotifierProvider = StateNotifierProvider<VaultNotifier, VaultState>((
   ref,
 ) {
-  final notifier = VaultNotifier(ref.watch(vaultServiceProvider));
+  final notifier = VaultNotifier(
+    ref.watch(vaultServiceProvider),
+    // 迁移被打断（DEK 已落盘、数据未重加密）时，用 masterSecret 把数据读回来
+    fallbackKeyProvider: () =>
+        ref.read(authNotifierProvider.notifier).fallbackMasterSecret(),
+    onFallbackSucceeded: () =>
+        ref.read(authNotifierProvider.notifier).discardStaleDek(),
+  );
   final bridge = ref.watch(sessionKeyBridgeProvider);
 
   void onPublished(Uint8List key) {
-    // 改密与解锁都走 publish：未加载时加载，已加载时用新密钥重加密
-    if (notifier.isLoaded) {
+    // 改密与解锁都走 publish：未加载时加载，已加载时用新密钥重加密。
+    // 上一次加载失败（error 非空）时绝不能走 rotateKey——那会用空列表覆盖磁盘。
+    if (notifier.isLoaded && !notifier.hasLoadError) {
       notifier.rotateKey(key);
     } else {
       notifier.unlock(key);

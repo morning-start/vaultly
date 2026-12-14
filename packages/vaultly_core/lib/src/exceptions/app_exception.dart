@@ -66,6 +66,9 @@ class VaultException extends AppException {
   static const String codeSchemaVersionUnsupported =
       'VAULT_SCHEMA_VERSION_UNSUPPORTED';
 
+  /// 保险库解密失败（密钥不匹配或数据损坏）
+  static const String codeDecryptFailed = 'VAULT_DECRYPT_FAILED';
+
   factory VaultException.notFound(String id) =>
       VaultException('条目不存在: $id', code: 'VAULT_ENTRY_NOT_FOUND');
 
@@ -92,7 +95,7 @@ class VaultException extends AppException {
     StackTrace? stackTrace,
   ) => VaultException(
     '保险库解密失败，数据可能已损坏或密钥不匹配',
-    code: 'VAULT_DECRYPT_FAILED',
+    code: codeDecryptFailed,
     originalError: error,
   );
 
