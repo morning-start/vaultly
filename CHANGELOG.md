@@ -98,6 +98,12 @@
   - 云备份改用主密码派生的密钥，保证「同一个主密码在任何设备都能解开」
 - **存储写入加固**：写前回读校验 + 写前备份（`vault_data.prev`），主数据损坏时自动回退并提示
 - **口令校验加固**：废弃 `sha256(password‖salt)`，改为 Argon2id + HKDF 域分离；旧值在解锁后自动迁移并删除
+- **GitHub Actions 全面升到 Node 24 运行时**（消除 GitHub 的 Node.js 20 弃用告警）
+  - `actions/checkout@v4→v7`、`actions/setup-java@v4→v6`、`actions/cache@v4→v6`、
+    `actions/upload-artifact@v4→v7`、`actions/download-artifact@v4→v8`、
+    `gradle/actions/setup-gradle@v4→v6`、`softprops/action-gh-release@v1→v3`、`codecov/codecov-action@v4→v7`
+  - 逐个核对过每个 tag 的 `action.yml`：`runs.using` 均为 `node24`（codecov v7 与 flutter-action 是 composite，本就不占 node 运行时）；
+    用到的输入（`path`/`key`/`restore-keys`/`name`/`retention-days`/`pattern`/`files`/`generate_release_notes`/`fail_ci_if_error`）在新版本里都还在
 - **CI/CD 缓存优化**
   - `pr-check.yml`：合并 `format-check`/`analyze`/`test` 三个独立 job 为单个 `analyze-and-test`，共享 Runner 和 Flutter 缓存，减少约 1-2 分钟
   - 修正 Android SDK 缓存键：基于工具链版本（Java/Flutter）而非业务代码，业务变更不再导致 SDK 缓存失效

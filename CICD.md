@@ -112,7 +112,7 @@ Job: analyze-and-test
 ```
 
 **执行步骤**:
-1. 检出代码 (`actions/checkout@v4`)
+1. 检出代码 (`actions/checkout@v7`)
 2. 设置 Flutter 环境 (`subosito/flutter-action@v2`)
 3. 获取项目依赖 (`flutter pub get`)
 4. 运行代码分析 (`flutter analyze`)
@@ -127,7 +127,7 @@ Job: build-android-apk
 
 **执行步骤**:
 1. 检出代码
-2. 设置 Java 17 环境 (`actions/setup-java@v4`)
+2. 设置 Java 17 环境 (`actions/setup-java@v6`)
 3. 设置 Flutter 环境
 4. 获取项目依赖
 5. 构建多架构 APK:
