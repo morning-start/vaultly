@@ -9,6 +9,11 @@ generator: v1.0
 
 # Vaultly - 文档质量检验报告
 
+> ⚠️ **历史存档**（2026-10-31 标注）：本报告检验的是 2026-06 的 v2.4.1 文档体系，
+> 该批文档（overview / architecture / data-models / security / modules）已于
+> 2026-10-31 对照 v4.0.1 代码全部重写，本报告的统计结论不再适用。现行文档清单见
+> [README.md](./README.md)。
+
 ## 1. 检验概要
 
 | 指标 | 目标值 | 实际值 | 状态 |

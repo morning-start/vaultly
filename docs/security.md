@@ -1,297 +1,220 @@
 ---
 project: vaultly
-version: 2.4.1
+version: 4.0.1
 type: security
-author: auto-generated
-date: 2026-06-04
+author: TL
+date: 2026-10-31
 status: stable
-diagrams: [key-derivation, encryption-flow, auth-flow, threat-model]
+diagrams: [key-hierarchy, unlock-flow, storage-write, backup-envelope]
+related: [08-多客户端架构与信任边界.md]
 ---
 
-# Vaultly - 安全架构设计文档
+# Vaultly - 安全架构文档
+
+> 本文对照 v4.0.1 代码重写（2026-10-31）。安全设计决策的完整推导见
+> [ADR-006](./08-多客户端架构与信任边界.md)（R0 原子写 / R1 校验值加固 / R2 DEK/KEK / R3 墓碑）。
 
 ## 1. 安全目标
 
-| 目标 | 描述 | 优先级 |
-|------|------|--------|
-| 机密性 | 用户数据仅在解密状态下存在于内存 | P0 |
-| 完整性 | 使用 AEAD (GCM) 防止数据篡改 | P0 |
-| 可用性 | 合理的锁定策略防止 DoS | P1 |
-| 前向安全 | 密钥变更后旧数据不可解密 | P1 |
+| 目标 | 描述 | 实现机制 |
+|------|------|----------|
+| 机密性 | 明文只在解锁后的内存中存在 | 字段级 AES-256-GCM；密钥只驻留 secure storage / 内存 |
+| 完整性 | 数据篡改可被察觉且拒绝解密 | GCM 认证标签；格式版本闸门 fail-closed |
+| 可用性 | 合理的锁定与备份策略 | 渐进式锁定；写前备份；墓碑防同步丢数据 |
+| 密钥更换低成本 | 改主密码不重加密数据 | DEK/KEK 两层密钥（§3） |
+| 多设备可恢复 | 同一主密码在任何设备可解备份 | 自描述备份信封：KDF 参数随密文走（§5） |
 
 ## 2. 威胁模型
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                      攻击面分析                           │
-├──────────┬──────────────────────┬────────────────────────┤
-│ 威胁源   │ 攻击向量              │ 缓解措施                │
-├──────────┼──────────────────────┼────────────────────────┤
-│ 设备丢失 │ 提取本地存储文件       │ OS 级安全存储(Keychain) │
-│          │ 内存转储               │ secureClear() 清除密钥  │
-├──────────┼──────────────────────┼────────────────────────┤
-│ 恶意App  │ 读取应用沙盒文件       │ FlutterSecureStorage    │
-│          │ 剪贴板嗅探             │ 自动清除剪贴板          │
-├──────────┼──────────────────────┼────────────────────────┤
-│ 网络截获 │ WebDAV 传输窃听        │ AES-256-GCM 端到端加密  │
-│          │ 中间人攻击             │ 服务器仅存密文           │
-├──────────┼──────────────────────┼────────────────────────┤
-│ 暴力破解 │ 离线字典攻击           │ Argon2id 高内存成本     │
-│          │ 在线暴力尝试           │ 渐进式账户锁定           │
-├──────────┼──────────────────────┼────────────────────────┤
-│ 物理获取 │ Root/Jailbreak 提取    │ 依赖硬件安全模块(HSM)   │
-│          │ 侧信道攻击             │ (超出应用控制范围)       │
-└──────────┴──────────────────────┴────────────────────────┘
-```
+| 威胁源 | 攻击向量 | 缓解措施 |
+|--------|----------|----------|
+| 设备丢失 | 提取本地存储 | flutter_secure_storage（Android Keystore / iOS Keychain）；保险库全量密文 |
+| 存储文件泄露 | 离线字典攻击主密码 | Argon2id-id 64MB/3 轮；校验值经 HKDF 域分离（§3.3） |
+| 校验值泄露 | 直接爆破 sha256 | v2 校验值来自 Argon2id 输出而非快速哈希；定长时间比较 |
+| 恶意 App | 读取沙盒 / 剪贴板嗅探 | 应用沙盒；剪贴板自动清除 |
+| 网络截获 | WebDAV 传输窃听 / 服务端窥探 | 端到端加密，服务器只见密文；HTTPS 传输 |
+| 云端备份被篡改 | 篡改盐值 / KDF 参数 | 文件头受 GCM 隐式认证，篡改必解密失败（§5） |
+| 在线暴力尝试 | 反复试密码 | 渐进式锁定：5 次失败锁 5 分钟，10 次锁 30 分钟（auth_service.dart:35-36） |
+| 旧版本降级攻击 | 用旧版本读新格式丢墓碑 | schemaVersion 闸门，高于认知值拒绝读写（§4） |
+| 宿主进程被注入（残余风险） | 本机恶意软件窃取内存密钥 | 明示接受：属「本机已被攻破」场景，与 Bitwarden/1Password 同边界 |
 
-## 3. 密钥派生体系
+## 3. 密钥层次（DEK/KEK 两层，ADR-006 R2）
 
-### 3.1 Argon2id 参数配置
+### 3.1 层次图
 
 ```mermaid
 graph LR
-    P[主密码<br/>Master Password] --> A2[Argon2id v1.3]
-    S[随机盐值<br/>32 bytes] --> A2
-    A2 --> |memory: 64MB<br/>iterations: 3<br/>parallelism: 4| K[派生密钥<br/>256 bits]
+    P[主密码] --> A["Argon2id-id<br/>64MB / 3 轮 / 4 并行"]
+    S[随机盐 32B] --> A
+    A --> MS[masterSecret 256-bit]
 
-    K --> K1[加密密钥<br/>Encryption Key]
-    K --> H[SHA-256<br/>Password+Salt]
-    H --> VH[验证哈希<br/>Verification Hash]
+    MS -- "HKDF-SHA256 域分离" --> K1["authKey<br/>info='vaultly/auth'"]
+    MS -- "HKDF-SHA256" --> K2["wrapKey(KEK)<br/>info='vaultly/kek-wrap'"]
+    MS -- "HKDF-SHA256" --> K3["keyTag<br/>info='vaultly/key-tag'"]
+
+    DEK[随机 DEK 256-bit] -- "AES-GCM 包装" --> W["vault_dek_wrapped<br/>(secure storage)"]
+    K2 --> W
+    DEK --> D[保险库数据加密]
 ```
 
-**参数详解**:
+核心思想：**数据由与主密码无关的随机 DEK 加密，主密码只负责包装 DEK**。
+改主密码 = 用新 KEK 重新包装 DEK（毫秒级），不必重加密整个保险库
+（[crypto_service.dart](../packages/vaultly_core/lib/src/crypto/crypto_service.dart)）。
 
-| 参数 | 值 | OWASP 建议 | 安全评级 |
-|------|-----|------------|----------|
-| 内存成本 | 64 MB (2^16 KB) | ≥ 64 MB | 符合 |
-| 迭代次数 | 3 | ≥ 3 | 符合 |
-| 并行度 | 4 | ≥ 4 | 符合 |
-| 输出长度 | 256 bits | ≥ 256 bits | 符合 |
-| 盐值长度 | 256 bits | ≥ 128 bits | 超出 |
-| Argon2 版本 | 1.3 (0x13) | v1.3 | 最新 |
+### 3.2 Argon2id 参数
 
-### 3.2 密钥生命周期
+| 参数 | 值 |
+|------|-----|
+| 变体 / 版本 | Argon2id v1.3 |
+| 内存成本 | 2^16 KB = 64 MB |
+| 迭代次数 | 3 |
+| 并行度 | 4 |
+| 盐值 | 32 字节随机 |
+| 输出 | 256 bits |
 
-```mermaid
-stateDiagram-v2
-    [*] --> Generated: setupMasterPassword()
-    Generated --> Active: verifyMasterPassword()
-    Active --> Active: 每次解锁重新派生
+云端备份可携带自己的强度参数（KdfParams）：旧备份用旧参数仍可解开（webdav_client.dart:11-15）。
 
-    Active --> Cleared: lock()
-    Active --> Cleared: autoLock触发
-    Active --> Rotated: changePassword()
+### 3.3 HKDF 域分离（RFC 5869）
 
-    Rotated --> Active: 新密钥激活
-    Cleared --> Active: 重新输入密码
+同一次 Argon2id 输出按用途切分成互不可推导的三把密钥
+（crypto_service.dart:20-23）：
 
-    state Generated {
-        [*] --> SaltGenerated: generateSalt()
-        SaltGenerated --> KeyDerived: argon2id()
-        KeyDerived --> HashComputed: sha256()
-    }
+| 标签 | 用途 | 说明 |
+|------|------|------|
+| `vaultly/auth` | 口令校验值 | 见 §3.4 |
+| `vaultly/kek-wrap` | 包装密钥（KEK） | 包装/解包 DEK |
+| `vaultly/key-tag` | 密钥体系指纹 | 云备份新鲜度检测（§5.3） |
 
-    state Cleared {
-        [*] --> MemoryWiped: secureClear()
-        MemoryWiped --> KeyNulled: _encryptionKey = null
-    }
+自实现约 20 行，与 RFC 5869 官方测试向量一致（hkdf_test.dart 锁定）。
 
-    note right of Cleared
-        密钥清除后，
-        所有加密数据
-        无法访问
-    end note
-```
+### 3.4 口令校验值（v2，ADR-006 R1）
 
-## 4. 数据加密方案
+- **v2 方案**：`authKey = HKDF(masterSecret, "vaultly/auth")`，定长时间比较
+- **废弃旧方案**：`sha256(password‖salt)` —— 快速哈希在安全存储泄露后离线爆破零成本；
+  旧校验值在**下次解锁成功时惰性迁移**为 v2 并删除旧值
+  （auth_service.dart `_verifyPassword`，auth_verifier_migration_test.dart 锁定行为）
+- 解锁成功后 masterSecret 立即用于解包 DEK，之后只保留 DEK 会话密钥
 
-### 4.1 加密流程
-
-```mermaid
-sequenceDiagram
-    participant Plain as 明文字段
-    participant CS as CryptoService
-    participant Enc as EncryptedData
-    participant Store as SecureStorage
-
-    Plain->>CS: encrypt(plainText, key)
-    CS->>CS: generateIV() // 随机12字节IV
-    CS->>CS: AES-256-GCM Encrypt
-    Note over CS: cipherText = encrypt(plaintext, key, iv)<br/>authTag = GCM-MAC(cipherText)
-    CS->>Enc: EncryptedData{cipherText, iv, authTag, version}
-    Enc->>Store: Base64编码后存储
-
-    Note over Store: 存储格式:<br/>{<br/>  "passwordEncrypted": {<br/>    "cipherText": "...",<br/>    "iv": "...",<br/>    "authTag": "...",<br/>    "version": 1<br/>  }<br/>}
-```
-
-### 4.2 各条目类型加密矩阵
-
-| 字段 | LoginEntry | BankCardEntry | SecureNoteEntry | IdentityEntry |
-|------|-----------|---------------|-----------------|---------------|
-| title | - | - | - | - |
-| username | AES-GCM | - | - | - |
-| password | AES-GCM | - | - | - |
-| email | AES-GCM | - | - | AES-GCM |
-| totpSecret | AES-GCM | - | - | - |
-| notes | AES-GCM | - | - | - |
-| url | - | - | - | - |
-| cardNumber | - | AES-GCM | - | - |
-| cardHolderName | - | - | - | - |
-| cvv | - | AES-GCM | - | - |
-| bankName | - | - | - | - |
-| content | - | - | AES-GCM | - |
-| firstName | - | - | - | - |
-| lastName | - | - | - | - |
-| idNumber | - | - | - | AES-GCM |
-| phone | - | - | - | AES-GCM |
-| address | - | - | - | AES-GCM |
-
-> **注**: `-` 表示明文存储（非敏感或需要搜索的字段）
-
-### 4.3 WebDAV 传输加密
-
-```
-本地保险库数据 (JSON)
-       │
-       ▼
-┌──────────────────────┐
-│  AES-256-GCM 加密     │  ← 使用主密码派生的密钥
-│  (整包加密)           │
-└──────────┬───────────┘
-           │ EncryptedData JSON
-           ▼
-┌──────────────────────┐
-│  GZIP 压缩            │  ← 减少传输体积 ~60-80%
-└──────────┬───────────┘
-           │ Compressed Bytes
-           ▼
-┌──────────────────────┐
-│  WebDAV 上传          │  → vaultly/vaultly_backup.enc
-│  (服务器仅存储密文)    │
-└──────────────────────┘
-```
-
-## 5. 认证安全机制
-
-### 5.1 账户锁定策略
-
-```mermaid
-graph TD
-    START[开始验证] --> AT{失败次数}
-    AT --> |0-4| OK[正常验证]
-    AT --> |5-9| SL[短时间锁定 5分钟]
-    AT --> |>=10| LL[长时间锁定 30分钟]
-
-    OK --> |成功| RESET[重置计数为0]
-    OK --> |失败| INC[计数+1]
-    INC --> AT
-
-    SL --> |等待结束| RETRY[可重试]
-    SL --> |期间尝试| BLOCKED[拒绝并提示]
-    LL --> |等待结束| RETRY2[可重试]
-    LL --> |期间尝试| BLOCKED2[拒绝并提示]
-
-    style SL fill:#f96
-    style LL fill:#f66
-    style BLOCKED fill:#f66
-    style BLOCKED2 fill:#f66
-```
-
-### 5.2 生物识别安全流程
+### 3.5 解锁流程
 
 ```mermaid
 sequenceDiagram
     participant U as 用户
-    participant UI as 设置界面
+    participant AN as AuthNotifier
     participant AS as AuthService
-    participant BS as BiometricService
+    participant CS as CryptoService
     participant SS as SecureStorage
 
-    Note over UI,SS: 启用生物识别流程
-    U->>UI: 点击启用生物识别
-    UI->>UI: 要求输入主密码确认
-    UI->>AS: enableBiometric(password)
-    AS->>AS: verifyMasterPassword(password)
-    AS->>BS: authenticate(reason)
-    BS->>BS: 调用系统生物识别API
-    alt 认证成功
-        BS-->>AS: true
-        AS->>SS: 存储 encryptionKey (Base64)
-        Note over SS: Keychain/Keystore 保护
-        AS-->>UI: 启用成功
-    else 认证失败/取消
-        BS-->>AS: false/异常
-        AS-->>UI: 启用失败
+    U->>AN: 输入主密码
+    AN->>AS: verifyMasterPassword()
+    AS->>AS: 检查失败计数与锁定窗口
+    alt 锁定中
+        AS-->>AN: AuthException(剩余锁定时间)
+    else 正常
+        AS->>SS: 读盐值 + 校验值
+        AS->>CS: Argon2id(password, salt) → masterSecret
+        AS->>CS: HKDF(masterSecret,"vaultly/auth") → authKey
+        AS->>AS: 定长比较校验值
+        alt 校验失败
+            AS->>AS: 失败计数+1（5次→锁5分，10次→锁30分）
+        else 校验通过
+            AS->>SS: 读 vault_dek_wrapped
+            AS->>CS: KEK 解包 DEK（GCM 认证失败=密码错误/数据被篡改）
+            AS-->>AN: UnlockResult(sessionKey: DEK)
+            AN->>AN: 经 SessionKeyBridge 发布给保险库层
+        end
     end
-
-    Note over UI,SS: 生物识别解锁流程
-    U->>UI: 点击生物识别图标
-    UI->>AS: biometricUnlock()
-    AS->>BS: authenticate(reason)
-    BS-->>AS: true
-    AS->>SS: 读取 encryptionKey
-    SS-->>AS: keyBase64
-    AS->>AS: base64Decode → 恢复密钥
-    AS-->>UI: 解锁成功
 ```
 
-### 5.3 自动锁定机制
+DEK 不存在（旧版本升级）时走迁移路径：先用 masterSecret 解密数据 → 生成随机 DEK
+加密数据 → 包装落盘 → 此后数据由 DEK 加密（auth_service.dart:242 起）。
 
-| 配置项 | 可选值 | 默认值 |
-|--------|--------|--------|
-| 锁定延迟 | 5 / 15 / 30 分钟 | 5 分钟 |
-| 监控范围 | 全局触摸事件 | - |
-| 后台行为 | 暂停计时 | - |
-| 锁定动作 | 清除内存密钥 | - |
+## 4. 本地存储安全（ADR-006 R0 + R3）
 
-## 6. 安全存储映射
+### 4.1 写入加固
 
-### 6.1 FlutterSecureStorage 键值表
+| 机制 | 说明 |
+|------|------|
+| 写前回读校验 | 写入后回读比对，防止静默损坏 |
+| 写前备份 | 主数据写入前，旧数据先存 `vault_data.prev` |
+| 损坏自动回退 | `vault_data` 读不出来时回退 `vault_data.prev` 并提示 |
+| 版本闸门 | `schemaVersion: 2`；高于认知值拒绝读取**和写回**（不回退写 prev） |
 
-| 键名 | 数据类型 | 内容描述 | 是否敏感 |
-|------|----------|----------|----------|
-| `master_password_hash` | String | Argon2id 派生哈希 | 否 (单向) |
-| `master_salt` | String (Base64) | 密钥派生盐值 | 是 (配合密码使用) |
-| `biometric_encryption_key` | String (Base64) | 加密密钥副本 | **高度敏感** |
-| `failed_attempts` | String (int) | 失败尝试计数 | 否 |
-| `locked_until` | String (ISO8601) | 锁定截止时间 | 否 |
-| `vault_data` | String (JSON) | 加密的保险库数据 | **高度敏感** |
-| `webdav_url` | String | WebDAV 服务器地址 | 否 |
-| `webdav_username` | String | WebDAV 用户名 | 否 |
-| `webdav_password` | String | WebDAV 密码 | 是 |
-| `webdav_last_sync` | String (ISO8601) | 最后同步时间 | 否 |
-| `webdav_sync_history` | String (JSON) | 同步历史记录 | 否 |
+存储键：`vault_data` / `vault_data.prev`（保险库密文 JSON）、`vault_dek_wrapped`（包装的 DEK）。
+实现见 [vault_service.dart](../lib/features/vault/data/vault_service.dart)。
 
-### 6.2 iOS Keychain 配置
+### 4.2 条目级保护
 
-```dart
-IOSOptions(
-  accessibility: KeychainAccessibility.first_unlock_this_device,
-  accountName: 'vaultly_auth',
-)
-```
+- **字段级加密**：每类条目有独立加密策略（login / bankCard / secureNote / identity，
+  packages/vaultly_core/lib/src/vault/encryption/），非敏感字段（标题等）保持可搜索
+- **墓碑**：删除即打 `deletedAt` 标记，30 天保留，可恢复；彻底删除才抹除
+- **解密失败即停**：条目解密失败不保留可疑内存态，避免坏数据覆盖磁盘
+- **clear 旗标**：copyWith 提供 clearPassword/clearTotpSecret 等，确保敏感字段能真正置空
 
-- `first_unlock_this_device`: 设备首次解锁后可用，设备重启后需重新输入设备密码
+## 5. 云端备份与同步安全
 
-## 7. 安全注意事项与限制
+### 5.1 自描述备份信封（v2）
 
-### 7.1 已知限制
+备份格式为 `EncryptedEnvelope`（crypto_service.dart，`currentVersion`）：
+**密钥派生算法、盐值、Argon2 强度与密文写在同一个文件里**——盐值不是秘密，
+必须随密文走，否则换设备后同一主密码派生不出同一密钥（4.0.1 修复的跨设备解密失败根因）。
 
-| 限制 | 影响 | 缓解建议 |
-|------|------|----------|
-| 无硬件-backed Keystore集成 | Root后可提取密钥 | 引入 Android KeyStore/iOS Secure Enclave |
-| TOTP 密钥以加密形式存储 | 解密后存在内存风险 | 尽快使用后清除 |
-| 双向同步未完全实现 | 冲突处理不完善 | TODO: 实现 merge 策略 |
-| 无远程擦除功能 | 设备丢失后无法远程清除 | 未来版本考虑 |
+- 文件头受 GCM 隐式认证：篡改盐值或强度参数必然解密失败，不会解出错误数据
+- 解密用「主密码 + 文件头 KDF 参数」现场派生；本机参数与文件一致时复用会话密钥
+- 传输前 GZIP 压缩（webdav_client.dart）
 
-### 7.2 安全最佳实践遵循情况
+### 5.2 备份负载与版本闸门
 
-| OWASP MASVS | 要求 | Vaultly 实现 | 状态 |
-|-------------|------|-------------|------|
-| MSTG-STORE-2 | 不在非安全位置存储敏感数据 | FlutterSecureStorage | 通过 |
-| MSTG-CRYPTO-3 | 使用 approved 算法 | AES-256-GCM + Argon2id | 通过 |
-| MSTG-CRYPTO-5 | 使用足够强度的 KDF | Argon2id (64MB/3it/4p) | 通过 |
-| MSTG-CRYPTO-6 | 使用足够长度的密钥 | 256-bit | 通过 |
-| MSTG-AUTH-3 | 实现账户锁定策略 | 渐进式锁定 (5min/30min) | 通过 |
-| MSTG-AUTH-4 | 支持生物识别 | Face ID / Fingerprint | 通过 |
-| MSTG-NETWORK-3 | 加密网络传输 | AES-256-GCM + HTTPS | 通过 |
+- 负载 v2：`{schemaVersion: 2, exportTime, vault: {entries}}`（含墓碑）
+- 读取时版本高于认知值 → `BackupVersionException`，**不解析不写回**（fail-closed）
+- 单条解不开的条目计数并告知用户，不静默跳过
+- 升级后不可降级回 v4.0.1 及更早版本（低版本读不懂墓碑）
+
+### 5.3 云备份过期检测
+
+改主密码后，云端旧备份只有旧密码能解开。检测机制
+（[crypto_service.dart:114-120](../packages/vaultly_core/lib/src/crypto/crypto_service.dart)）：
+
+- 上传时记录 `keyTag = base64(HKDF(masterSecret, "vaultly/key-tag"))` —— 不可逆指纹
+- 指纹**必须从 masterSecret 派生而不能基于落盘校验值**：校验方案升级时
+  基于校验值的指纹会变，导致升级当天全设备误报
+- 同步页比对本地与云端指纹，不一致时显示警示卡 +「用当前主密码重新上传」一键操作
+
+### 5.4 合并安全
+
+多设备合并（vault_merge.dart）：LWW + 确定性裁决（时间戳相同：墓碑优先 → 内容指纹
+`jsonEncode(toJson)` 比较）。没有墓碑时，任何合并都会让别处删掉的条目复活；
+确定性裁决消除两台设备交替同步的状态抖动。
+
+## 6. 会话与访问控制
+
+| 机制 | 实现 |
+|------|------|
+| 自动锁定 | AutoLockActivityListener 全局监听用户活动与生命周期，闲置可配置分钟后锁定 |
+| 锁定即清密钥 | 锁定清除 VaultService 的密钥引用；锁定态拒绝一切解密 |
+| 生物识别 | local_auth（Face ID / 指纹），凭据桥经 secure storage，可随时关闭 |
+| 失败锁定 | 5 次失败短锁 5 分钟，10 次长锁 30 分钟（常量 auth_service.dart:35-36） |
+| 剪贴板 | 复制的敏感值自动清除 |
+| 版本号 | 构建时 `--dart-define=APP_VERSION` 注入，不硬编码 |
+
+## 7. 边界与后续
+
+- **桌面宿主 / 浏览器扩展**（规划中）：密钥永不出宿主进程、扩展只做 DOM 识别与填充、
+  按 ADR-006 §2 的 9 条硬规则执行；宿主必须复用 App 的失败计数与锁定策略，
+  不得提供更快的密码猜测通道
+- **不做 Web 版客户端**：浏览器内无法保证密钥边界（ADR-006 §0）
+- **R2b（待做）**：生物识别硬件绑定（KEK 绑定安全硬件），见 [06-风险与依赖.md](./06-风险与依赖.md)
+
+## 8. 安全相关测试
+
+| 测试 | 锁定的行为 |
+|------|-----------|
+| packages/vaultly_core/test/crypto_service_test.dart | 加密往返、GCM 认证 |
+| packages/vaultly_core/test/hkdf_test.dart | HKDF 与 RFC 5869 测试向量一致 |
+| packages/vaultly_core/test/encryption_strategy_test.dart | 字段级加密策略 |
+| packages/vaultly_core/test/backup_envelope_test.dart / backup_payload_test.dart | 信封与负载版本闸门 |
+| packages/vaultly_core/test/tombstone_merge_test.dart | 墓碑合并确定性 |
+| test/dek_key_hierarchy_test.dart | DEK/KEK 层次 |
+| test/auth_verifier_migration_test.dart | 校验值 v1→v2 惰性迁移 |
+| test/vault_atomic_write_test.dart | 原子写与损坏回退 |
+| test/backup_freshness_test.dart | 云备份过期指纹检测 |

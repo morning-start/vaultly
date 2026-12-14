@@ -1,9 +1,9 @@
 ---
 project: vaultly
-version: 2.4.1
+version: 4.0.1
 type: overview
-author: auto-generated
-date: 2026-06-04
+author: TL
+date: 2026-10-31
 status: stable
 tags: [flutter, password-manager, security, cross-platform]
 ---
@@ -12,180 +12,138 @@ tags: [flutter, password-manager, security, cross-platform]
 
 ## 1. 项目简介
 
-**Vaultly** 是一款跨平台密码与敏感信息管理器，基于 Flutter 框架构建，支持 Android 和 iOS 平台。项目采用端到端加密架构，确保用户数据在本地和传输过程中的安全性。
+**Vaultly** 是一款跨平台密码与敏感信息管理器，基于 Flutter 构建，采用**字段级端到端加密**与**无服务器架构**（同步走用户自备的 WebDAV）。核心领域逻辑抽在纯 Dart 包 `packages/vaultly_core` 中，App / 桌面宿主 / CLI 共用一份实现（ADR-006 R4）。
 
 | 属性 | 值 |
 |------|-----|
 | 项目名称 | Vaultly |
-| 当前版本 | 2.4.1 (Build 1) |
+| 当前版本 | 4.0.1+2 |
 | 开发语言 | Dart (SDK ^3.10.8) |
-| UI 框架 | Flutter |
-| 目标平台 | Android / iOS |
-| 许可证 | Private |
+| UI 框架 | Flutter (Material 3) |
+| 状态管理 | Riverpod |
+| 代码规模 | lib/ 70 个文件 + packages/vaultly_core 领域包，约 1.8 万行 Dart |
+| 许可证 | 见 LICENSE |
 
 ## 2. 核心功能
 
 ### 2.1 安全认证
-- **主密码保护**: 使用 Argon2id 算法进行密钥派生，抵抗暴力破解
-- **生物识别解锁**: 支持 Face ID (iOS)、指纹识别 (Android/iOS)
-- **自动锁定**: 可配置 5/15/30 分钟无操作后自动锁定
+- **主密码保护**: Argon2id（64MB/3 轮）派生密钥，HKDF 域分离出校验密钥，定长时间比较
+- **DEK/KEK 两层密钥**: 随机数据密钥（DEK）加密数据，主密码只负责包装 DEK；改主密码瞬时完成
+- **生物识别解锁**: Face ID / 指纹（local_auth）
+- **自动锁定**: 全局活动监听，可配置无操作自动锁定
 - **防暴力破解**: 5 次失败短锁 5 分钟，10 次失败长锁 30 分钟
 
 ### 2.2 保险库管理
-- **多类型条目支持**:
-  - 登录凭证 (用户名/密码/邮箱/URL/TOTP)
-  - 银行卡 (卡号/持卡人/CVV/有效期)
-  - 安全笔记 (支持 Markdown)
-  - 身份信息 (姓名/证件号/地址/联系方式)
-  - 自定义条目 (完全自定义字段)
-- **文件夹分类**: 支持层级文件夹组织
-- **标签系统**: 多标签分类与筛选
-- **收藏功能**: 快速访问常用条目
-- **全局搜索**: 支持标题、用户名、邮箱等多字段搜索
+- **多类型条目**: 登录凭证 / 银行卡 / 安全笔记 / 身份信息，字段级加密策略逐类型生效
+- **回收站与墓碑**: 删除标记化并参与同步，30 天保留期，可恢复/彻底删除
+- **收藏 / 文件夹 / 标签**: 快速访问与分类
+- **全局搜索**: 派生查询（搜索策略在 vaultly_core）
 
 ### 2.3 密码工具
-- **密码生成器**: 随机密码 / 易读密码 / 密码短语 / PIN 码
-- **密码强度检测**: 实时评估密码安全等级
-- **TOTP 验证码**: 内置双因素认证验证码生成器 (RFC 6238)
-- **QR 码扫描**: 快速导入 OTP Auth URI 配置
+- **密码生成器**: 随机密码 / 密码短语 / PIN，可配置策略
+- **密码强度检测**: 实时评估
+- **TOTP**: RFC 6238 验证码，支持二维码扫描导入与 OCR 识别（google_mlkit_text_recognition）
 
-### 2.4 数据同步
-- **WebDAV 同步**: 支持标准 WebDAV 协议的云存储同步
-- **加密传输**: AES-256-GCM 加密 + GZIP 压缩
-- **多种模式**: 仅上传(备份) / 仅下载(恢复) / 双向同步 / 手动同步
-- **冲突处理**: 本地优先 / 远程优先 / 合并 / 跳过
+### 2.4 同步与备份
+- **WebDAV 同步**: 用户自备云存储，端到端加密上传
+- **备份信封 v2**: 自描述格式（KDF 参数 + 盐随密文走），任何设备同一主密码均可解开
+- **格式版本闸门**: 本地 `schemaVersion: 2`、云端负载 `v2`，高于认知值 fail-closed 拒绝读写
+- **合并确定性**: LWW + 墓碑优先 + 内容指纹裁决，多设备不抖动
 
 ## 3. 技术栈
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                     应用层                          │
-│  Flutter UI │ Riverpod 状态管理 │ GoRouter 路由     │
-├─────────────────────────────────────────────────────┤
-│                     业务层                          │
-│  AuthService │ VaultService │ WebDAVService        │
-│  TOTPService │ BiometricService │ AutoLockService   │
-├─────────────────────────────────────────────────────┤
-│                     基础设施层                       │
-│  CryptoService(AES-256-GCM+Argon2id)               │
-│  FlutterSecureStorage │ path_provider              │
-├─────────────────────────────────────────────────────┤
-│                   第三方依赖                        │
-│  encrypt │ pointycastle │ crypto │ local_auth      │
-│  webdav_client │ otp │ mobile_scanner │ uuid      │
-│  url_launcher │ intl │ shared_preferences          │
-└─────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│  表现层   Material 3 │ 4-Tab 导航 │ GoRouter 守卫          │
+├──────────────────────────────────────────────────────────┤
+│  状态层   Riverpod（Notifier + 派生查询 Provider）          │
+├──────────────────────────────────────────────────────────┤
+│  领域层   packages/vaultly_core（纯 Dart，零 Flutter 依赖） │
+│           crypto / model / 墓碑 / merge / 备份负载 / 异常   │
+├──────────────────────────────────────────────────────────┤
+│  数据层   VaultService(原子写) │ WebDAV │ SecureStorage    │
+└──────────────────────────────────────────────────────────┘
 ```
 
-### 3.1 核心依赖清单
+### 3.1 核心依赖
 
 | 包名 | 版本 | 用途 |
 |------|------|------|
 | flutter_riverpod | ^2.6.1 | 响应式状态管理 |
-| go_router | ^14.0.0 | 声明式路由 |
-| encrypt | ^5.0.3 | AES-256-GCM 加密 |
-| pointycastle | ^3.9.1 | Argon2id 密钥派生 |
-| crypto | ^3.0.6 | SHA-256 哈希 |
-| flutter_secure_storage | ^10.0.0 | 安全本地存储 |
-| local_auth | ^3.0.1 | 生物识别认证 |
-| webdav_client | ^1.2.2 | WebDAV 客户端 |
-| otp | ^3.2.0 | TOTP 支持 |
-| mobile_scanner | ^7.2.0 | QR 码扫描 |
+| go_router | ^14.0.0 | 声明式路由 + 状态机守卫 |
+| vaultly_core | path | 核心领域层（加密/模型/合并） |
+| encrypt + pointycastle | ^5.0.3 / ^3.9.1 | AES-256-GCM 与 Argon2id |
+| crypto | ^3.0.6 | 哈希 |
+| flutter_secure_storage | ^10.0.0 | 密钥与保险库安全存储 |
+| local_auth | ^3.0.1 | 生物识别 |
+| otp | ^3.2.0 | TOTP |
+| mobile_scanner | ^7.2.0 | QR 扫描 |
+| google_mlkit_text_recognition | ^0.13.0 | OCR 识别验证码密钥 |
 
 ## 4. 项目结构
 
 ```
-lib/
-├── main.dart                          # 应用入口
-├── core/
-│   ├── crypto/services/
-│   │   ├── auth_service.dart           # 认证服务（密码/生物识别）
-│   │   └── crypto_service.dart         # 加密服务（AES/Argon2id）
-│   ├── models/
-│   │   ├── vault_entry.dart            # 条目数据模型（5种类型）
-│   │   ├── folder.dart                 # 文件夹模型
-│   │   ├── sync_models.dart            # 同步数据模型
-│   │   └── sync_metadata.dart          # 同步元数据
-│   ├── providers/
-│   │   ├── auth_provider.dart          # 认证状态管理
-│   │   ├── vault_service_provider.dart # 保险库服务提供者
-│   │   └── webdav_provider.dart        # WebDAV 状态提供者
-│   ├── repositories/
-│   │   ├── isar_repository.dart        # Isar 数据库仓库
-│   │   ├── local_storage_repository.dart # 本地存储仓库
-│   │   └── vault_repository.dart       # 保险库数据仓库
-│   ├── routes/
-│   │   └── app_router.dart             # 路由配置（10个页面）
-│   ├── services/
-│   │   ├── vault_service.dart          # 保险库核心服务
-│   │   ├── webdav_service.dart         # WebDAV 同步服务
-│   │   ├── totp_service.dart           # TOTP 服务
-│   │   ├── biometric_service.dart      # 生物识别服务
-│   │   ├── auto_lock_service.dart      # 自动锁定服务
-│   │   └── clipboard_service.dart      # 剪贴板服务
-│   └── utils/
-│       ├── password_generator.dart     # 密码生成器
-│       └── password_policy.dart        # 密码策略
-├── ui/
-│   ├── pages/                          # 页面（10个）
-│   │   ├── splash_page.dart
-│   │   ├── setup_password_page.dart
-│   │   ├── unlock_page.dart
-│   │   ├── vault_page.dart
-│   │   ├── add_entry_page.dart
-│   │   ├── entry_detail_page.dart
-│   │   ├── webdav_config_page.dart
-│   │   ├── webdav_sync_page.dart
-│   │   ├── biometric_settings_page.dart
-│   │   └── qr_scanner_page.dart
-│   ├── theme/
-│   │   └── app_theme.dart             # 主题配置
-│   └── widgets/                        # 通用组件（12个）
-│       ├── custom_text_field.dart
-│       ├── secure_text_field.dart
-│       ├── entry_card_widget.dart
-│       ├── password_generator_dialog.dart
-│       ├── password_strength_indicator.dart
-│       └── ...
-└── assets/
-    └── logo.png                        # 应用图标
+vaultly/
+├── lib/                          # Flutter 应用（feature-first）
+│   ├── main.dart                 # 入口（ProviderScope + AutoLock 监听）
+│   ├── core/
+│   │   ├── app_info.dart         # 版本信息（构建时 --dart-define 注入）
+│   │   ├── routes/app_router.dart# 路由 + AuthStatus 状态机守卫
+│   │   └── services/auto_lock_service.dart
+│   ├── features/
+│   │   ├── auth/                 # 认证：DEK/KEK、校验值、生物识别、解锁
+│   │   ├── vault/                # 保险库：Service(纯 Repository) + Notifier + 页面
+│   │   ├── sync/                 # WebDAV：client / orchestrator / 页面
+│   │   ├── tools/                # 生成器 / TOTP / 剪贴板 / OCR
+│   │   └── settings/             # 设置中心 + 回收站入口
+│   ├── shared/widgets/           # 通用组件（约 12 个，widgets.dart barrel）
+│   └── ui/theme/                 # tokens / colors / app_theme（浅色+深色）
+├── packages/vaultly_core/        # 纯 Dart 领域包（独立 dart test）
+├── test/                         # App 层测试（10 个文件）
+├── docs/                         # 项目文档（见 docs/README.md 索引）
+├── android/ ios/ windows/ macos/ linux/ web/   # 六平台宿主
+└── .github/workflows/            # CI/CD
 ```
 
 ## 5. 页面路由
 
-| 路由路径 | 页面 | 说明 |
-|----------|------|------|
-| `/` | SplashPage | 启动页（加载检测） |
+| 路由 | 页面 | 说明 |
+|------|------|------|
+| `/` | SplashPage | 启动检测 |
 | `/setup` | SetupPasswordPage | 首次设置主密码 |
-| `/unlock` | UnlockPage | 密码/生物识别解锁 |
-| `/vault` | VaultPage | 保险库主页 |
-| `/add` | AddEntryPage | 添加新条目 |
+| `/unlock` | UnlockPage | 解锁（密码/生物识别） |
+| `/vault` | VaultPage | 保险库主页（Tab 1） |
+| `/favorites` | FavoritesPage | 收藏（Tab 2） |
+| `/tools` | ToolsPage | 工具（Tab 3） |
+| `/settings` | SettingsPage | 设置中心（Tab 4），子路由 `/biometric` |
+| `/add` | AddEntryPage | 添加条目（表单按类型拆分 entry_forms/） |
 | `/entry/:id` | EntryDetailPage | 条目详情 |
 | `/entry/:id/edit` | AddEntryPage | 编辑条目 |
-| `/webdav` | WebDAVSyncPage | 同步管理 |
-| `/webdav/config` | WebDAVConfigPage | WebDAV 配置 |
-| `/settings/biometric` | BiometricSettingsPage | 生物识别设置 |
+| `/trash` | TrashPage | 回收站（恢复/彻底删除） |
+| `/webdav`、`/webdav/config` | WebDAV 页面 | 同步管理与配置 |
 
-## 6. 国际化
+`/vault /favorites /tools /settings` 由 ShellRoute 承载底部 4-Tab 导航；路由守卫基于 AuthStatus 状态机，未解锁访问受限路由自动跳 `/unlock`。
 
-| 语言 | Locale | 状态 |
-|------|--------|------|
-| 简体中文 | zh_CN | 主要语言 |
-| 英语 | en_US | 支持 |
+## 6. 质量与测试
+
+| 项 | 现状 |
+|----|------|
+| App 层测试 | test/ 10 个文件（原子写、DEK 层次、墓碑、认证迁移、同步陈旧提示等） |
+| 核心包测试 | packages/vaultly_core/test 8 个文件，`cd packages/vaultly_core && dart test` 独立运行 |
+| CI | core 包独立 analyze+test job；App analyze + test（见 CICD.md） |
+| 分析 | flutter_lints ^6.0.0 |
 
 ## 7. 构建与运行
 
 ```bash
-# 安装依赖
-flutter pub get
-
-# 运行应用
-flutter run
-
-# 构建发布版本
-flutter build apk --release          # Android
-flutter build ios --release          # iOS
-
-# 生成应用图标
-flutter pub run flutter_launcher_icons
+flutter pub get                      # 安装依赖（含 vaultly_core path 依赖）
+flutter run                          # 运行
+flutter test                         # App 层测试
+cd packages/vaultly_core && dart test   # 核心包测试
+flutter build apk --release --split-per-abi   # Android 发布
 ```
+
+## 8. 文档索引
+
+完整文档导航见 [docs/README.md](./README.md)；架构决策以
+[03-架构与ADR.md](./03-架构与ADR.md) 与 [08-多客户端架构与信任边界.md](./08-多客户端架构与信任边界.md) 为单一事实源。

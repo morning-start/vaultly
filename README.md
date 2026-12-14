@@ -88,11 +88,13 @@
 
 ## 技术栈
 
-- **框架**: [Flutter](https://flutter.dev/) 3.38.9
+- **框架**: [Flutter](https://flutter.dev/) (Material 3)
+- **语言**: Dart ^3.10.8
 - **状态管理**: [Riverpod](https://riverpod.dev/)
-- **路由**: [Go Router](https://pub.dev/packages/go_router)
-- **本地存储**: [Shared Preferences](https://pub.dev/packages/shared_preferences) + [Flutter Secure Storage](https://pub.dev/packages/flutter_secure_storage) + JSON 文件存储
-- **加密**: [encrypt](https://pub.dev/packages/encrypt) + [crypto](https://pub.dev/packages/crypto)
+- **路由**: [Go Router](https://pub.dev/packages/go_router)（AuthStatus 状态机守卫）
+- **核心领域层**: [packages/vaultly_core](packages/vaultly_core) - 纯 Dart 包（加密/模型/合并），App、桌面宿主、CLI 共用
+- **本地存储**: [Flutter Secure Storage](https://pub.dev/packages/flutter_secure_storage)（原子写 + 写前备份）
+- **加密**: AES-256-GCM + Argon2id + HKDF（[pointycastle](https://pub.dev/packages/pointycastle) / [encrypt](https://pub.dev/packages/encrypt)）
 - **二维码**: [mobile_scanner](https://pub.dev/packages/mobile_scanner)
 - **WebDAV 同步**: [webdav_client](https://pub.dev/packages/webdav_client)
 
@@ -137,24 +139,17 @@ flutter build appbundle --release
 
 ```
 vaultly/
-├── android/              # Android 平台代码
-├── ios/                  # iOS 平台代码
-├── lib/                  # Dart 源代码
-│   ├── core/             # 核心功能
-│   │   ├── crypto/       # 加密服务
-│   │   ├── models/       # 数据模型
-│   │   ├── providers/    # 状态管理
-│   │   ├── repositories/ # 数据仓库
-│   │   ├── routes/       # 路由配置
-│   │   ├── services/     # 业务服务
-│   │   └── utils/        # 工具类
-│   ├── ui/               # 用户界面
-│   │   ├── pages/        # 页面
-│   │   ├── theme/        # 主题
-│   │   └── widgets/      # 组件
-│   └── main.dart         # 入口文件
-├── test/                 # 测试代码
-├── wiki/                 # 项目文档
+├── lib/                  # Flutter 应用（feature-first 分层）
+│   ├── core/             # 路由守卫、自动锁定、应用信息
+│   ├── features/         # 业务特性（auth / vault / sync / tools / settings）
+│   │   └── */            # 每个 feature 内分 data / domain / presentation
+│   ├── shared/widgets/   # 跨特性通用组件
+│   ├── ui/theme/         # 设计令牌与明暗主题
+│   └── main.dart         # 入口
+├── packages/vaultly_core/ # 纯 Dart 核心领域包（加密/模型/合并，独立测试）
+├── test/                 # App 层测试
+├── docs/                 # 项目文档（索引见 docs/README.md）
+├── android|ios|windows|macos|linux|web/  # 平台宿主
 ├── .github/workflows/    # CI/CD 配置
 └── pubspec.yaml          # 项目配置
 ```
@@ -163,9 +158,11 @@ vaultly/
 
 ## 文档
 
+- [文档索引](docs/README.md) - 全部文档导航
+- [架构决策记录](docs/03-架构与ADR.md) - ADR-001~005（架构重构）
+- [多客户端架构 ADR-006](docs/08-多客户端架构与信任边界.md) - 密钥层次/同步墓碑/vaultly_core
 - [CI/CD 流程](CICD.md) - 自动化构建和发布说明
 - [CHANGELOG](CHANGELOG.md) - 版本变更记录
-- [项目 Wiki](https://github.com/morning-start/vaultly/wiki) - 详细文档
 
 ---
 
@@ -173,9 +170,10 @@ vaultly/
 
 ### 数据加密
 
-- 主密码使用 Argon2id 密钥派生
-- 保险库数据使用 AES-256-GCM 加密
-- 密钥存储在系统安全区域（Android Keystore / iOS Keychain）
+- 主密码使用 Argon2id（64MB 内存）密钥派生，HKDF 域分离
+- DEK/KEK 两层密钥：随机数据密钥加密数据，改主密码无需重加密
+- 保险库数据使用 AES-256-GCM 字段级加密
+- 密钥存储在系统安全区域（Android Keystore / iOS Keychain），写前备份 + 原子写
 
 ### 隐私保护
 

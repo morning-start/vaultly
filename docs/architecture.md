@@ -1,468 +1,171 @@
 ---
 project: vaultly
-version: 2.4.1
+version: 4.0.1
 type: architecture
-author: auto-generated
-date: 2026-06-04
+author: TL
+date: 2026-10-31
 status: stable
-diagrams: [system-architecture, module-dependency, data-flow]
+supersedes: 2026-06 自动生成版（类路径已漂移，删除）
+related: [03-架构与ADR.md, 08-多客户端架构与信任边界.md]
 ---
 
-# Vaultly - 系统架构设计文档
+# Vaultly - 系统架构
 
-## 1. 架构概览
+> 本文档是当前架构的**摘要**。架构决策的推导过程、备选方案与验收标准以
+> [ADR 文档](./03-架构与ADR.md)（ADR-001~005）和
+> [ADR-006](./08-多客户端架构与信任边界.md)（多客户端与信任边界）为单一事实源。
+> 旧版 architecture.md（2026-06 自动生成）类路径全部漂移，已废弃删除。
 
-Vaultly 采用**分层架构**设计，遵循关注点分离原则，将应用分为四个核心层次：
+## 1. 架构总览
+
+Vaultly 采用 **feature-first 分层**：按业务特性切分目录，每个 feature 内部再分
+data / domain / presentation 三层；与具体业务无关的正确性逻辑（加密、模型、合并规则）
+下沉到纯 Dart 包 `packages/vaultly_core`。
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│                         表现层 (Presentation)                      │
-│   Pages (10) │ Widgets (12) │ Theme │ Router Guard               │
-├──────────────────────────────────────────────────────────────────┤
-│                         状态层 (State)                             │
-│   Riverpod Providers │ AuthNotifier │ AutoLockService             │
-├──────────────────────────────────────────────────────────────────┤
-│                         业务层 (Business)                          │
-│   AuthService │ VaultService │ WebDAVService │ TOTPService        │
-│   BiometricService │ PasswordGenerator │ ClipboardService          │
-├──────────────────────────────────────────────────────────────────┤
-│                         基础设施层 (Infrastructure)                 │
-│   CryptoService │ SecureStorage │ Models │ Repositories           │
-└──────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────┐
+│  表现层    features/*/presentation（页面 + 组件）                │
+│            shared/widgets（跨 feature 通用组件）                 │
+│            ui/theme（设计令牌 / 明暗主题）                        │
+├────────────────────────────────────────────────────────────────┤
+│  状态层    Riverpod Notifier（auth / vault / sync / settings）  │
+│            查询语义全部由 Provider 派生，Service 不做查询         │
+├────────────────────────────────────────────────────────────────┤
+│  领域层    packages/vaultly_core（纯 Dart，零 Flutter 依赖）     │
+│            crypto │ vault 模型+加密策略 │ sync merge+备份负载    │
+├────────────────────────────────────────────────────────────────┤
+│  数据层    features/*/data（Service / Repository / Client）     │
+│            flutter_secure_storage（密钥+保险库，原子写+写前备份）  │
+└────────────────────────────────────────────────────────────────┘
 ```
 
-## 2. 系统架构图
+## 2. 模块依赖图
 
 ```mermaid
 graph TB
-    subgraph UI["表现层 - UI Layer"]
-        SP[SplashPage]
-        SUP[SetupPasswordPage]
-        UP[UnlockPage]
-        VP[VaultPage]
-        AEP[AddEntryPage]
-        EDP[EntryDetailPage]
-        WSP[WebDAVSyncPage]
-        WCP[WebDAVConfigPage]
-        BSP[BiometricSettingsPage]
-        QP[QRScannerPage]
+    subgraph Presentation["表现层"]
+        Pages[features/*/presentation]
+        Shared[shared/widgets]
+        Theme[ui/theme]
+        Router[core/routes/app_router<br/>AuthStatus 状态机守卫]
     end
 
-    subgraph State["状态层 - State Layer"]
-        AP[AuthProvider<br/>AuthNotifier]
-        VSP[VaultServiceProvider]
-        WDP[WebDAVProvider]
+    subgraph State["状态层（Riverpod）"]
+        AN[AuthNotifier]
+        VN[VaultNotifier]
+        SO[SyncOrchestrator 编排]
+        SP[SettingsProvider]
+    end
+
+    subgraph Data["数据层"]
+        AS[AuthService<br/>DEK/KEK + 校验值]
+        VS[VaultService<br/>纯 Repository + 原子写]
+        WC[WebDAVClient]
+        BS[BiometricService]
         ALS[AutoLockService]
     end
 
-    subgraph Business["业务层 - Business Layer"]
-        AS[AuthService]
-        VS[VaultService]
-        WS[WebDAVService]
-        TS[TOTPService]
-        BS[BiometricService]
-        PG[PasswordGenerator]
-        CS[ClipboardService]
+    subgraph Core["vaultly_core（纯 Dart）"]
+        CS[CryptoService<br/>AES-256-GCM / Argon2id / HKDF]
+        Model[VaultEntry 体系 + 墓碑]
+        Enc[字段级加密策略]
+        Merge[VaultMerge + BackupPayload]
     end
 
-    subgraph Infra["基础设施层 - Infrastructure Layer"]
-        CryS[CryptoService<br/>AES-256-GCM<br/>Argon2id]
-        SS[FlutterSecureStorage]
-        M[Models<br/>VaultEntry/Folder<br/>SyncModels]
-        R[Repositories]
-    end
-
-    SP --> AP
-    SUP --> AS
-    UP --> AS
-    VP --> VSP
-    AEP --> VS
-    EDP --> VS
-    WSP --> WS
-    WCP --> WS
-    BSP --> AS
-    QP --> TS
-
-    AP --> AS
-    AP --> BS
-    ALS --> AP
-    VSP --> VS
-    WDP --> WS
-
-    AS --> CryS
-    AS --> SS
-    VS --> CryS
-    VS --> SS
-    WS --> CryS
-    WS --> SS
-    TS --> CryS
-    PG --> CryS
-
-    CryS --> M
-    VS --> M
-    WS --> M
+    Pages --> AN & VN & SO & SP
+    Router --> AN
+    AN --> AS & BS
+    VN --> VS
+    SO --> WC & VS
+    ALS --> AN
+    AS --> CS
+    VS --> CS & Model & Enc
+    SO --> Merge
 ```
 
-## 3. 核心模块说明
+**关键边界约束**（详见 ADR）：
 
-### 3.1 认证模块 (Auth Module)
+- **auth 不 import vault**：认证层只持有/派发密钥材料，保险库通过 Provider 桥接
+  （依赖倒置，ADR-001 阶段确立）
+- **vault_service 是纯 Repository**：只做 loadVault / saveVault / add / update /
+  delete / replaceAll + 原子写；查询语义（搜索、收藏、按类型过滤）全部由
+  Provider 从内存条目派生（ADR-002）
+- **领域模型不可变**：所有变更经 `copyWith` 生成新实例，内存态无共享可变引用（ADR-003）
+- **vaultly_core 禁止 Flutter 依赖**：App / 桌面宿主 / CLI 必须共用同一份规则实现，
+  任何一端私改（如 merge 的 LWW 细节）即视为多端分叉事故（ADR-006 R4）
 
-**职责**: 用户身份验证、会话管理、安全锁定
+## 3. 认证与密钥层次
 
-**核心类**:
-- [AuthService](../lib/core/crypto/services/auth_service.dart): 认证核心服务
-- [AuthNotifier](../lib/core/providers/auth_provider.dart): Riverpod 状态管理
-- [BiometricService](../lib/core/services/biometric_service.dart): 生物识别封装
-- [AutoLockService](../lib/core/services/auto_lock_service.dart): 自动锁定监控
-
-**关键流程**:
-
-```mermaid
-sequenceDiagram
-    participant U as 用户
-    participant UI as UnlockPage
-    participant AN as AuthNotifier
-    participant AS as AuthService
-    participant CS as CryptoService
-    participant SS as SecureStorage
-
-    U->>UI: 输入主密码
-    UI->>AN: unlock(password)
-    AN->>AS: verifyMasterPassword(password)
-    AS->>AS: _checkLockStatus()
-    alt 账户已锁定
-        AS-->>AN: throw AuthException(锁定信息)
-        AN-->>UI: 显示锁定倒计时
-    else 正常
-        AS->>SS: 读取存储的 hash & salt
-        SS-->>AS: hash, saltBase64
-        AS->>CS: deriveKeyMaterial(password, salt)
-        CS-->>AS: KeyMaterial(key, hash)
-        AS->>AS: 比较 hash
-        alt 验证成功
-            AS->>AS: _resetFailedAttempts()
-            AS-->>AN: true + encryptionKey
-            AN-->>UI: 导航到 /vault
-        else 验证失败
-            AS->>AS: _incrementFailedAttempts()
-            AS-->>AN: false
-            AN-->>UI: 显示错误提示
-        end
-    end
-```
-
-### 3.2 加密模块 (Crypto Module)
-
-**职责**: 数据加密解密、密钥派生与管理
-
-**核心类**: [CryptoService](../lib/core/crypto/services/crypto_service.dart)
-
-**算法参数**:
-
-| 参数 | 值 | 说明 |
-|------|-----|------|
-| 对称加密算法 | AES-256-GCM | 认证加密，含完整性校验 |
-| 密钥长度 | 256 bits (32 bytes) | |
-| IV 长度 | 96 bits (12 bytes) | GCM 标准 IV 长度 |
-| 盐值长度 | 256 bits (32 bytes) | |
-| KDF 算法 | Argon2id v1.3 | 抗 GPU/ASIC 攻击 |
-| 内存成本 | 64 MB (2^16 KB) | |
-| 迭代次数 | 3 | |
-| 并行度 | 4 lanes | |
-| 输出长度 | 256 bits | |
-
-**加密数据结构**:
-```dart
-class EncryptedData {
-  String cipherText;  // Base64 编码密文
-  String iv;          // Base64 编码初始向量
-  String authTag;     // Base64 编码认证标签
-  int version;        // 加密版本号
-}
-```
-
-### 3.3 保险库模块 (Vault Module)
-
-**职责**: 敏感信息的增删改查、加密存储、搜索索引
-
-**核心类**: [VaultService](../lib/core/services/vault_service.dart)
-
-**条目类型继承体系**:
-
-```mermaid
-classDiagram
-    class VaultEntry {
-        +String id
-        +String title
-        +DateTime createdAt
-        +DateTime updatedAt
-        +EntryType type
-        +List~CustomField~ customFields
-        +List~String~ tags
-        +bool isFavorite
-        +String? folderId
-        +touch()
-        +toJson()
-        +fromJson()
-    }
-
-    class LoginEntry {
-        +String? username
-        +String? email
-        +String? password
-        +String? url
-        +String? totpSecret
-        +String? notes
-    }
-
-    class BankCardEntry {
-        +String? cardNumber
-        +String? cardHolderName
-        +int? expiryMonth
-        +int? expiryYear
-        +String? cvv
-        +String? bankName
-        +CardType? cardType
-    }
-
-    class SecureNoteEntry {
-        +String? content
-        +bool isMarkdown
-    }
-
-    class IdentityEntry {
-        +String? firstName
-        +String? lastName
-        +String? middleName
-        +DateTime? birthDate
-        +String? idNumber
-        +String? address
-        +String? phone
-        +String? email
-    }
-
-    VaultEntry <|-- LoginEntry
-    VaultEntry <|-- BankCardEntry
-    VaultEntry <|-- SecureNoteEntry
-    VaultEntry <|-- IdentityEntry
-
-    class EntryType {
-        <<enumeration>>
-        login
-        bankCard
-        secureNote
-        identity
-        custom
-    }
-
-    class CustomField {
-        +String name
-        +String value
-        +FieldType type
-        +bool isSecret
-    }
-```
-
-**字段级加密策略**:
-
-| 条目类型 | 加密字段 | 明文字段 |
-|----------|----------|----------|
-| LoginEntry | password, username, email, totpSecret, notes | title, tags, url |
-| BankCardEntry | cardNumber, cvv | cardHolderName, bankName, cardType |
-| SecureNoteEntry | content | title, tags |
-| IdentityEntry | idNumber, phone, email, address | firstName, lastName |
-
-### 3.4 同步模块 (Sync Module)
-
-**职责**: 通过 WebDAV 协议实现跨设备数据同步
-
-**核心类**: [WebDAVService](../lib/core/services/webdav_service.dart)
-
-**同步模式**:
-
-```mermaid
-graph LR
-    subgraph Modes["同步模式"]
-        AUTO[auto<br/>自动双向]
-        MANUAL[manual<br/>仅手动]
-        UP[uploadOnly<br/>仅上传/备份]
-        DL[downloadOnly<br/>仅下载/恢复]
-    end
-
-    subgraph Flow["上传流程"]
-        D1[本地数据] --> E[AES-256-GCM 加密]
-        E --> G[GZIP 压缩]
-        G --> W[WebDAV 上传]
-    end
-
-    subgraph Flow2["下载流程"]
-        W2[WebDAV 下载] --> G2[GZIP 解压]
-        G2 --> E2[AES-256-GCM 解密]
-        E2 --> D2[本地数据]
-    end
-```
-
-**同步配置参数**:
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| syncMode | manual | 同步模式 |
-| enableEncryption | true | 启用 AES-256-GCM 加密 |
-| enableCompression | true | 启用 GZIP 压缩 |
-| autoSyncInterval | 30 min | 自动同步间隔 |
-| remotePath | /vaultly/ | 远程目录路径 |
-
-### 3.5 TOTP 模块
-
-**职责**: 基于 RFC 6238 的 TOTP 验证码生成与验证
-
-**核心类**: [TOTPService](../lib/core/services/totp_service.dart)
-
-**实现细节**:
-- 算法: HMAC-SHA1
-- 码长: 6 位数字 (可配置)
-- 时间步长: 30 秒 (可配置)
-- 验证窗口: ±1 步 (容错)
-- 支持 OTP Auth URI 格式解析与生成
-
-## 4. 状态管理架构
-
-采用 **Riverpod** 进行响应式状态管理，核心 Provider 结构：
+详见 [security.md](./security.md) §3-4。速览：
 
 ```
-authServiceProvider → AuthService (单例)
-    ↓
-authNotifierProvider → AuthNotifier (StateNotifier)
-    ↓
-AuthState { isUnlocked, isPasswordSet, isLoading, error, biometricAvailable... }
-
-vaultServiceProvider → VaultService (单例)
-webdavServiceProvider → WebDAVService (单例)
-biometricServiceProvider → BiometricService (单例)
-autoLockServiceProvider → AutoLockService (ChangeNotifier)
-autoLockDurationProvider → int (State)
-autoLockEnabledProvider → bool (State)
+主密码 ──Argon2id(64MB/3轮)──▶ masterSecret
+                                  │ HKDF 域分离
+                    ┌─────────────┼──────────────┐
+                    ▼             ▼              ▼
+              authKey(校验值)  wrapKey(包装DEK)  key-tag(备份指纹)
+                                  │ unwrap
+                    随机 DEK ◀─────┘
+                    数据加密全部由 DEK 承担；改主密码只重新包装 DEK
 ```
 
-## 5. 路由守卫机制
+解锁流程：`UnlockPage → AuthNotifier → AuthService.verifyMasterPassword →
+校验值定长比较（v2: Argon2id+HKDF；旧 sha256 校验值惰性迁移删除）→ 解包 DEK →
+sessionKey 注入 VaultService`。失败计数与锁定策略（5 次/5 分钟、10 次/30 分钟）
+在 AuthService 内实现，宿主复用同一策略（ADR-006 硬规则 8）。
 
-GoRouter 的 redirect 函数实现三级路由守卫：
+## 4. 存储层
 
-```mermaid
-stateDiagram-v2
-    [*] --> Loading: 应用启动
-    Loading --> Setup: 未设置密码
-    Loading --> Unlock: 已设置密码
-    Loading --> Vault: 已解锁
+| 存储 | Key / 格式 | 说明 |
+|------|-----------|------|
+| Secure Storage | `vault_data` / `vault_data.prev` | 保险库全量 JSON，`schemaVersion: 2`；写前回读校验 + 写前备份，主数据损坏自动回退（ADR-006 R0） |
+| Secure Storage | `vault_dek_wrapped` | 被包装的 DEK |
+| Secure Storage | 校验值 / 生物识别桥 | Argon2id+HKDF 校验值；旧 `master_password_hash` 迁移后删除 |
+| 云端（WebDAV） | 备份信封 v2 | 自描述（KDF 参数+盐在文件头，GCM AAD 保护）；负载 `{schemaVersion:2, exportTime, vault:{entries}}` |
 
-    Setup --> Vault: 设置密码成功
-    Unlock --> Vault: 解锁成功
-    Vault --> Unlock: 锁定/超时
+**版本闸门**：本地与云端读取时校验 `schemaVersion`，高于认知值一律拒绝读写并提示升级
+（fail-closed）；升级后不可降级回 v4.0.1 及更早版本。
 
-    note right of Loading
-        isLoading = true 时
-        强制停留在 /
-    end note
+## 5. 同步架构
 
-    note right of Setup
-        isPasswordSet = false
-        isUnlocked = false
-    end note
+`SyncOrchestrator` 编排 WebDAV 读写、备份信封构造/解封、合并与陈旧检测：
 
-    note right of Unlock
-        isPasswordSet = true
-        isUnlocked = false
-    end note
+- **合并规则**（vaultly_core/vault_merge.dart）：LWW，时间戳相同时墓碑优先、
+  再按内容指纹裁决 —— 多设备交替同步不抖动
+- **墓碑**：删除即 `deletedAt` 标记，参与同步；30 天保留期，打开回收站时清理超期墓碑
+- **语义标注**（ADR-004）：当前「双向同步」实为上传备份语义，UI 文案如实标注；
+  真双向同步另立需求
+- **备份过期检测**：上传时记录密钥体系指纹（HKDF 派生、不可逆），改主密码后
+  云端旧备份自动提示「重新上传」
 
-    note right of Vault
-        isUnlocked = true
-        受保护路由
-    end note
-```
+## 6. 表现层
 
-## 6. 数据流图
+- **导航**：底部 4-Tab（保险库/收藏/工具/设置）ShellRoute；路由守卫基于
+  `AuthStatus` 状态机（`core/routes/app_router.dart`）
+- **表单拆分**（ADR-005）：AddEntryPage 收敛为骨架，四类条目表单分置
+  `presentation/widgets/entry_forms/`（共享 controller bundle）
+- **主题**：`ui/theme/tokens.dart` 设计令牌 + `vaultly_colors.dart` 品牌色，
+  明暗双主题，等宽字体 JetBrainsMono（本地资产）用于密码/验证码
+- **设置中心**：`features/settings` 统一承载同步/生物识别/锁定/回收站/主题等入口
 
-### 6.1 添加条目数据流
+## 7. 测试策略
 
-```mermaid
-sequenceDiagram
-    participant U as 用户
-    participant UI as AddEntryPage
-    participant VS as VaultService
-    participant CS as CryptoService
-    participant SS as SecureStorage
+| 层 | 位置 | 覆盖 |
+|----|------|------|
+| 核心包 | packages/vaultly_core/test（8 个文件，纯 Dart） | 加密往返、HKDF、墓碑合并、备份信封、条目基线 |
+| App 层 | test/（10 个文件） | 原子写、DEK 层次、校验值迁移、备份新鲜度、同步陈旧提示、回收站 UI |
 
-    U->>UI: 填写表单
-    UI->>VS: addEntry(entry)
-    VS->>VS: entry.touch() // 更新时间戳
-    VS->>VS: _entries.add(entry)
-    VS->>CS: _encryptEntry(entry) // 字段级加密
-    CS-->>VS: encryptedEntry
-    VS->>SS: saveVault() // JSON序列化+写入
-    SS-->>VS: 写入完成
-    VS-->>UI: return entry.uuid
-    UI-->>U: 显示成功/导航到详情
-```
+任何重构前先锁行为基线（ADR-001），重构每步全量测试回归。
 
-### 6.2 WebDAV 同步数据流
+## 8. 文档地图
 
-```mermaid
-sequenceDiagram
-    participant U as 用户
-    participant UI as SyncPage
-    participant WS as WebDAVService
-    participant VS as VaultService
-    participant CS as CryptoService
-    participant WD as WebDAV Server
-
-    U->>UI: 点击"同步"
-    UI->>WS: sync(localData, key)
-    WS->>WS: 读取 SyncConfig
-    WS->>VS: getAllEntries()
-    VS-->>WS: entries JSON
-
-    alt 上传模式
-        WS->>CS: encrypt(jsonData, key)
-        CS-->>WS: EncryptedData
-        WS->>WS: gzipCompress()
-        WS->>WD: writeFromFile(backup.enc)
-        WD-->>WS: 上传成功
-    else 下载模式
-        WS->>WD: read2File(backup.enc)
-        WD-->>WS: 文件内容
-        WS->>WS: gzipDecompress()
-        WS->>CS: decrypt(EncryptedData, key)
-        CS-->>WS: jsonData
-        WS-->>UI: remote data
-    end
-
-    WS->>WS: _saveSyncHistory(result)
-    WS-->>UI: SyncResult
-    UI-->>U: 显示同步结果
-```
-
-## 7. 设计原则与决策
-
-### 7.1 采用的设计模式
-
-| 模式 | 应用位置 | 目的 |
-|------|----------|------|
-| 单例模式 | VaultService, AuthService | 确保全局唯一实例 |
-| 观察者模式 | Riverpod StateNotifier | 响应式状态更新 |
-| 工厂方法 | VaultEntry._entryFromJson() | 多态对象创建 |
-| 策略模式 | SyncMode, ConflictResolution | 可扩展的同步策略 |
-| 模板方法 | AutoLockService + Listener | 通用活动监控 |
-
-### 7.2 关键技术决策
-
-1. **选择 FlutterSecureStorage 而非 SQLite/Isar**
-   - 原因: 利用操作系统级安全存储 (Keychain/Keystore)，避免数据库文件被提取攻击
-
-2. **字段级加密而非全库加密**
-   - 原因: 允许对非敏感字段（如标题）进行搜索和显示，无需全量解密
-
-3. **Argon2id 替代 PBKDF2**
-   - 原因: 更高的内存硬度，有效抵抗 GPU/ASIC 暴力破解
-
-4. **Riverpod 替代 Provider/Bloc**
-   - 原因: 编译安全、测试友好、自动依赖追踪
+| 文档 | 内容 |
+|------|------|
+| [overview.md](./overview.md) | 项目概览、技术栈、路由 |
+| [security.md](./security.md) | 威胁模型、密钥层次、存储安全 |
+| [data-models.md](./data-models.md) | 领域模型、备份负载格式、版本闸门 |
+| [modules.md](./modules.md) | 模块清单与接口 |
+| [03-架构与ADR.md](./03-架构与ADR.md) | ADR-001~005（架构重构专项） |
+| [08-多客户端架构与信任边界.md](./08-多客户端架构与信任边界.md) | ADR-006（多客户端，R0-R4 已落地） |
+| [05-任务板.md](./05-任务板.md) | 任务跟踪 |
+| [ui-redesign-proposal.md](./ui-redesign-proposal.md) | UI 重设计（已实施 P0-P2） |

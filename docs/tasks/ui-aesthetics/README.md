@@ -1,5 +1,11 @@
 # P4 界面美观（UI/UX Polish）— 任务总览
 
+> ⚠️ **历史存档**（2026-10-31 标注）：P4 已实施完成（见
+> [`../../ui-redesign-proposal.md`](../../ui-redesign-proposal.md) 状态行）。
+> 各 batch 文档中的 `lib/ui/pages/`、`lib/ui/widgets/` 路径为编写时的规划路径，
+> 实际落地位置为 `lib/features/*/presentation/`、`lib/shared/widgets/`
+> （对照表见 [`../modules.md`](../../modules.md)「v2.4.1 旧→新路径对照」一节）。
+
 > 属于 [`../../phases/README.md`](../../phases/README.md) 的 P4 阶段。
 > 设计原则：Material 3、设计令牌统一（禁止散落硬编码色值/圆角/间距）、浅/深色双主题完整、动效克制、保留无障碍语义。
 

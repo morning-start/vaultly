@@ -1,364 +1,348 @@
 ---
 project: vaultly
-version: 2.4.1
+version: 4.0.1
 type: data-models
-author: auto-generated
-date: 2026-06-04
+author: manual
+date: 2026-10-31
 status: stable
 ---
 
 # Vaultly - 数据模型文档
 
+> 本文描述 v4.0.1（2026-10）的真实代码。领域模型自 ADR-003 起全部不可变，
+> 核心模型已按 ADR-006 R4 抽入纯 Dart 包 `packages/vaultly_core`（零 Flutter 依赖）。
+> 背景阅读：[ADR-003 与早期重构](./03-架构与ADR.md)、
+> [ADR-006：多客户端架构与信任边界](./08-多客户端架构与信任边界.md)。
+
 ## 1. 模型总览
 
-```
-Models
-├── VaultEntry (基类)
-│   ├── LoginEntry        (登录凭证)
-│   ├── BankCardEntry     (银行卡)
-│   ├── SecureNoteEntry   (安全笔记)
-│   └── IdentityEntry     (身份信息)
-├── Folder                (文件夹)
-├── CustomField           (自定义字段)
-├── SyncConfig            (同步配置)
-├── SyncState             (同步状态)
-├── SyncResult            (同步结果)
-├── SyncConflict          (同步冲突)
-├── SyncHistory           (同步历史)
-└── EncryptedData / KeyMaterial (加密相关)
+App 通过 path 依赖引用核心包（`pubspec.yaml`：`vaultly_core: path: packages/vaultly_core`），
+导出清单见 `packages/vaultly_core/lib/vaultly_core.dart`。
+
+| 模型 | 归属 | 文件 | 说明 |
+|------|------|------|------|
+| `VaultEntry` + 4 子类 | vaultly_core | `packages/vaultly_core/lib/src/vault/vault_entry.dart` | 不可变条目模型 |
+| `CustomField` / `EntryType` / `CardType` / `FieldType` | vaultly_core | 同上 | 字段与枚举 |
+| `VaultBaseData` | vaultly_core | 同上 | fromJson 公共字段包（消重辅助） |
+| 墓碑操作函数 | vaultly_core | `packages/vaultly_core/lib/src/vault/vault_tombstone.dart` | 删除/恢复/过期清除 |
+| 条目编解码 | vaultly_core | `packages/vaultly_core/lib/src/vault/entry_codec.dart` | `parseVaultEntry` 统一分发 |
+| 加密策略 | vaultly_core | `packages/vaultly_core/lib/src/vault/encryption/` | 字段级加密映射 |
+| `VaultMergeResult` / `mergeVaultEntries` | vaultly_core | `packages/vaultly_core/lib/src/sync/vault_merge.dart` | LWW 合并 |
+| `BackupPayload` / `BackupContents` / `BackupVersionException` | vaultly_core | `packages/vaultly_core/lib/src/sync/backup_payload.dart` | 备份负载 v2 |
+| `EncryptedData` / `KdfParams` / `EncryptedEnvelope` / `KeyMaterial` | vaultly_core | `packages/vaultly_core/lib/src/crypto/crypto_service.dart` | 加密原语与密钥材料 |
+| `AppException` 及子类 | vaultly_core | `packages/vaultly_core/lib/src/exceptions/app_exception.dart` | 跨层异常契约 |
+| `SyncConfig` / `SyncState` / `SyncResult` 等 | App 层 | `lib/features/sync/domain/sync_models.dart` | 同步域模型 |
+| `Folder` | App 层 | `lib/features/vault/domain/folder.dart` | **死代码**，零引用（技术债） |
+
+```mermaid
+classDiagram
+    class VaultEntry {
+        <<immutable>>
+        +String id
+        +String title
+        +DateTime createdAt
+        +DateTime updatedAt
+        +EntryType type
+        +List~CustomField~ customFields
+        +List~String~ tags
+        +bool isFavorite
+        +String? folderId
+        +DateTime? deletedAt
+        +copyWith() VaultEntry
+        +withUpdatedTimestamp() VaultEntry
+        +isDeleted bool
+    }
+    VaultEntry <|-- LoginEntry
+    VaultEntry <|-- BankCardEntry
+    VaultEntry <|-- SecureNoteEntry
+    VaultEntry <|-- IdentityEntry
+    VaultEntry *-- CustomField
+    VaultEntry o-- VaultTombstoneOps : markEntryDeleted / clearEntryDeletion
+    class LoginEntry { +String? username +String? email +String? password +String? url +String? totpSecret +String? notes }
+    class BankCardEntry { +String? cardNumber +String? cardHolderName +int? expiryMonth +int? expiryYear +String? cvv +String? bankName +CardType? cardType }
+    class SecureNoteEntry { +String? content +bool isMarkdown }
+    class IdentityEntry { +String? firstName +String? lastName +String? middleName +DateTime? birthDate +String? idNumber +String? address +String? phone +String? email }
+    class CustomField { <<immutable>> +String name +String value +FieldType type +bool isSecret }
 ```
 
-## 2. 保险库条目模型 (Vault Entry)
+## 2. VaultEntry 体系（不可变）
 
-### 2.1 基类: VaultEntry
+ADR-003 决策：`VaultEntry` 及全部子类为**全 final 字段 + copyWith + ==/hashCode**；
+不再存在 `touch()` 这类就地修改方法，时间戳刷新走
+`withUpdatedTimestamp()` 返回新实例。
+
+### 2.1 基类 VaultEntry（真实定义节选）
+
+`packages/vaultly_core/lib/src/vault/vault_entry.dart`：
 
 ```dart
 class VaultEntry {
-  final String id;                    // UUID, 主键
-  String title;                       // 标题 (明文, 可搜索)
+  final String id;                    // UUID，主键
+  final String title;                 // 标题（明文，可搜索）
   final DateTime createdAt;           // 创建时间
-  DateTime updatedAt;                 // 最后修改时间
-  final EntryType type;               // 条目类型
-  List<CustomField> customFields;     // 自定义字段列表
-  List<String> tags;                  // 标签列表
-  bool isFavorite;                    // 是否收藏
-  String? folderId;                   // 所属文件夹 UUID
+  final DateTime updatedAt;           // 最后修改时间（LWW 合并依据）
+  final EntryType type;               // 条目类型（持久化里始终是明文）
+  final List<CustomField> customFields;
+  final List<String> tags;
+  final bool isFavorite;
+  final String? folderId;
+
+  /// 墓碑标记：非 null 表示已删除（进入回收站），仍参与同步与持久化
+  final DateTime? deletedAt;          // ADR-006 R3
+
+  bool get isDeleted => deletedAt != null;
+
+  VaultEntry withUpdatedTimestamp({DateTime? at}) =>
+      copyWith(updatedAt: at ?? DateTime.now());
+
+  VaultEntry copyWith({
+    String? title, DateTime? updatedAt,
+    List<CustomField>? customFields, List<String>? tags,
+    bool? isFavorite, String? folderId,
+    bool clearFolderId = false,
+    DateTime? deletedAt, bool clearDeletedAt = false,
+  }) => VaultEntry(/* ... 生成新实例，原实例不变 ... */);
 }
 ```
 
-### 2.2 条目类型枚举
+注意 copyWith 的 `clearFolderId` / `clearDeletedAt` 布尔参数：这是绕开
+"null 既是默认值又是目标值" 二义性的惯用法，可空字段置回 null 必须用它。
+`==` 基于字段值（子类额外比较自有字段），`hashCode` 用 `Object.hash` 组合。
+
+### 2.2 子类
+
+四个子类同样全 final、带 copyWith / == / hashCode / fromJson / toJson：
+
+| 子类 | type 默认值 | 自有字段（全部 `final`，除标注外均可空） |
+|------|------------|------------------------------------------|
+| `LoginEntry` | `EntryType.login` | `username` `email` `password` `url` `totpSecret` `notes`（均 String?） |
+| `BankCardEntry` | `EntryType.bankCard` | `cardNumber` `cardHolderName`（String?）`expiryMonth` `expiryYear`（int?）`cvv`（String?）`bankName`（String?）`cardType`（CardType?） |
+| `SecureNoteEntry` | `EntryType.secureNote` | `content`（String?）、`isMarkdown`（bool，默认 false） |
+| `IdentityEntry` | `EntryType.identity` | `firstName` `lastName` `middleName`（String?）`birthDate`（DateTime?）`idNumber` `address` `phone` `email`（String?） |
+
+**EntryType / CardType / FieldType 实际枚举值**（vault_entry.dart 顶部）：
 
 ```dart
-enum EntryType {
-  login,       // 登录凭证
-  bankCard,    // 银行卡
-  secureNote,  // 安全笔记
-  identity,    // 身份信息
-  custom,      // 自定义
-}
+enum EntryType { login, bankCard, secureNote, identity, custom }
+enum CardType { visa, mastercard, amex, discover, jcb, unionPay, other }
+enum FieldType { text, hidden, date, url, email, phone, number }
 ```
 
-### 2.3 LoginEntry (登录凭证)
-
-| 字段 | 类型 | 加密 | 说明 |
-|------|------|------|------|
-| username | String? | AES-GCM | 用户名 |
-| email | String? | AES-GCM | 电子邮箱 |
-| password | String? | AES-GCM | 密码 |
-| url | String? | - | 网站 URL |
-| totpSecret | String? | AES-GCM | TOTP 共享密钥 (Base32) |
-| notes | String? | AES-GCM | 备注信息 |
-
-**继承自 VaultEntry 的字段**: id, title, createdAt, updatedAt, type (=login), customFields, tags, isFavorite, folderId
-
-### 2.4 BankCardEntry (银行卡)
-
-| 字段 | 类型 | 加密 | 说明 |
-|------|------|------|------|
-| cardNumber | String? | AES-GCM | 卡号 |
-| cardHolderName | String? | - | 持卡人姓名 |
-| expiryMonth | int? | - | 到期月 (1-12) |
-| expiryYear | int? | - | 到期年 (4位) |
-| cvv | String? | AES-GCM | 安全码 |
-| bankName | String? | - | 开户银行 |
-| cardType | CardType? | - | 卡组织类型 |
-
-**CardType 枚举**:
+### 2.3 copyWith 使用示例
 
 ```dart
-enum CardType {
-  visa, mastercard, amex, discover, jcb, unionPay, other
-}
+// 修改密码：新实例替换旧实例，Provider/内存态引用不会被就地篡改
+final updated = entry.copyWith(password: newPassword, updatedAt: DateTime.now());
+// 从回收站恢复（等价封装见 vault_tombstone.dart 的 clearEntryDeletion）
+final restored = entry.copyWith(clearDeletedAt: true, updatedAt: DateTime.now());
 ```
 
-### 2.5 SecureNoteEntry (安全笔记)
+## 3. 墓碑与回收站
 
-| 字段 | 类型 | 加密 | 说明 |
-|------|------|------|------|
-| content | String? | AES-GCM | 笔记内容 |
-| isMarkdown | bool | - | 是否 Markdown 格式 |
+实现：`packages/vaultly_core/lib/src/vault/vault_tombstone.dart`（ADR-006 R3）。
+删除不再物理删除，而是写 `deletedAt` 墓碑并**照常参与同步与持久化**，
+30 天后由 `pruneExpiredTombstones` 物理清除（写入本地存储与生成上传负载
+都走这一条路径）。
 
-### 2.6 IdentityEntry (身份信息)
+```dart
+const Duration kTombstoneRetention = Duration(days: 30); // 暂不可配置
 
-| 字段 | 类型 | 加密 | 说明 |
-|------|------|------|------|
-| firstName | String? | - | 名 |
-| lastName | String? | - | 姓 |
-| middleName | String? | - | 中间名 |
-| birthDate | DateTime? | - | 出生日期 |
-| idNumber | String? | AES-GCM | 证件号码 |
-| address | String? | AES-GCM | 地址 |
-| phone | String? | AES-GCM | 电话 |
-| email | String? | AES-GCM | 电子邮箱 |
+VaultEntry markEntryDeleted(VaultEntry entry, {DateTime? at}) =>
+    entry.copyWith(deletedAt: timestamp, updatedAt: timestamp); // 必须同时刷 updatedAt
 
-## 3. 自定义字段 (CustomField)
+VaultEntry clearEntryDeletion(VaultEntry entry, {DateTime? at}) =>
+    entry.copyWith(clearDeletedAt: true, updatedAt: at ?? DateTime.now());
+
+List<VaultEntry> pruneExpiredTombstones(List<VaultEntry> entries, {DateTime? now});
+```
+
+**为什么必须同时刷新 `updatedAt`**：墓碑靠 LWW 传播，只写 `deletedAt` 不动
+`updatedAt` 时，其他设备上的旧副本时间戳更新、合并胜出，删除被静默撤销。
+
+App 侧（`lib/features/vault/data/vault_service.dart`）派生三份视图：
+`entries`（全部，含墓碑，供持久化/同步）、`activeEntries`（不含墓碑，展示用）、
+`trashedEntries`（墓碑，按删除时间倒序，回收站）。
+
+## 4. 自定义字段
+
+`CustomField` 同样不可变，内嵌于任意条目的 `customFields` 列表：
 
 ```dart
 class CustomField {
-  final String name;       // 字段名称
-  final String value;      // 字段值
-  final FieldType type;    // 字段类型
-  final bool isSecret;     // 是否隐藏显示
+  final String name;
+  final String value;
+  final FieldType type;   // text/hidden/date/url/email/phone/number
+  final bool isSecret;    // 是否隐藏显示
 }
 ```
 
-**FieldType 枚举**:
+fromJson 解析遇未知 `type` 回退 `FieldType.text`（`firstWhere + orElse`）。
 
-```dart
-enum FieldType {
-  text,    // 文本
-  hidden,  // 隐藏文本 (密码样式)
-  date,    // 日期
-  url,     // 链接
-  email,   // 邮箱
-  phone,   // 电话
-  number,  // 数字
-}
-```
+## 5. 文件夹与标签
 
-## 4. 文件夹模型 (Folder)
+- **标签**：仅是 `VaultEntry.tags`（`List<String>`），无独立模型。
+- **文件夹**：`lib/features/vault/domain/folder.dart` 定义了可变的
+  `Folder`（uuid/name/parentUuid/createdAt/updatedAt + `touch()`），
+  但**全仓库零引用**——`folderId` 字段存在且可序列化，层级文件夹功能
+  尚未接入任何 UI/Service。已登记技术债：该文件是唯一残留的可变模型，
+  与 ADR-003 不一致，接入前应先改造为不可变或直接删除。
 
-```dart
-class Folder {
-  final String uuid;          // 文件夹 UUID (主键)
-  String name;                // 文件夹名称
-  String? parentUuid;         // 父文件夹 UUID (null = 根级)
-  final DateTime createdAt;   // 创建时间
-  final DateTime updatedAt;   // 修改时间
-}
-```
+## 6. 同步相关模型（App 层）
 
-**特点**:
-- 支持无限层级嵌套 (通过 parentUuid 关联)
-- touch() 方法更新 updatedAt 时间戳
-
-## 5. 同步数据模型
-
-### 5.1 SyncConfig (同步配置)
+定义在 `lib/features/sync/domain/sync_models.dart`。注意：与旧版文档不同，
+`SyncConfig` **没有** `enableEncryption` / `enableCompression` 字段
+（负载始终加密，无开关）。
 
 ```dart
 class SyncConfig {
-  final String id;                        // 配置 ID
-  final String serverUrl;                 // WebDAV 服务器地址
-  final String username;                  // 用户名
-  final String? password;                 // 密码
-  final String? appPassword;              // 应用专用密码
-  final String remotePath;                // 远程路径 (默认 /vaultly/)
-  final SyncMode syncMode;                // 同步模式
-  final Duration autoSyncInterval;        // 自动同步间隔
-  final bool syncOnChange;                // 变更时同步
-  final bool syncOnStartup;               // 启动时同步
-  final bool isEnabled;                   // 是否启用
-  final DateTime? lastSyncAt;             // 最后同步时间
-  final SyncStatus lastSyncStatus;        // 最后同步状态
-  final bool enableEncryption;            // 启用加密传输
-  final bool enableCompression;           // 启用 GZIP 压缩
+  final String id;
+  final String serverUrl;            // WebDAV 服务器地址
+  final String username;
+  final String? password;
+  final String? appPassword;
+  final String remotePath;           // 默认 '/vaultly/'
+  final SyncMode syncMode;           // 默认 manual
+  final Duration autoSyncInterval;   // 默认 30 分钟
+  final bool syncOnChange;           // 默认 false
+  final bool syncOnStartup;          // 默认 false
+  final bool isEnabled;              // 默认 true
+  final DateTime? lastSyncAt;
+  final SyncStatus lastSyncStatus;   // 默认 idle
 }
 ```
 
-### 5.2 SyncState (同步状态详情)
+枚举与状态类：
 
 ```dart
-class SyncState {
-  final SyncStatus status;       // 当前状态
-  final String? message;         // 状态消息
-  final double? progress;        // 进度 (0.0 - 1.0)
-  final DateTime? startTime;     // 开始时间
-  final DateTime? endTime;       // 结束时间
-  final int? added;              // 新增数量
-  final int? updated;            // 更新数量
-  final int? deleted;            // 删除数量
-  final List<SyncConflict>? conflicts; // 冲突列表
+enum SyncMode { auto, manual, uploadOnly, downloadOnly }
+// 注意（ADR-004）：auto/manual 当前实际语义均为「上传备份」，字段级双向合并未实现
+
+enum SyncStatus { idle, syncing, success, failed, conflict }
+
+enum ConflictType { modifyModify, deleteModify, modifyDelete, addAdd }
+enum ConflictResolution { keepLocal, keepRemote, merge, skip }
+```
+
+| 类 | 关键字段 | 说明 |
+|----|---------|------|
+| `SyncState` | status/message/progress/startTime/endTime/added/updated/deleted/conflicts | 便捷属性 `isSyncing`/`isSuccess`/`isFailed`/`hasConflicts` |
+| `SyncResult` | success/added/updated/deleted/conflicts/timestamp/errorMessage | 工厂 `success` / `failure` / `withConflicts` |
+| `SyncConflict` | entryId/entryTitle/type/localModifiedAt/remoteModifiedAt | 冲突描述 |
+| `ConnectionResult` | success/errorMessage/serverInfo | 连接测试结果 |
+| `ServerInfo` | serverName/serverVersion/maxFileSize | WebDAV 服务器信息 |
+| `SyncHistory` | id/timestamp/success/added/updated/deleted/conflicts/errorMessage | 同步历史，fromJson/toJson |
+
+**合并规则**（vaultly_core，`packages/vaultly_core/lib/src/sync/vault_merge.dart`）：
+条目级 LWW——同 ID 比 `updatedAt`，**墓碑同等参与**；时间戳相同时墓碑优先
+（删除更保守），再按内容指纹（`jsonEncode(entry.toJson())`，键序固定故确定性）
+裁决。`mergeVaultEntries` 是对称纯函数（C5：merge(A,B) == merge(B,A)），
+返回 `VaultMergeResult`（entries + remoteAdded/remoteUpdated/remoteDeleted/
+remoteRestored/localKept 统计）。不做字段级合并（已知取舍）。
+
+## 7. 备份负载格式：v1/v2 对比
+
+实现：`packages/vaultly_core/lib/src/sync/backup_payload.dart`，
+当前 `BackupPayload.currentSchema = 2`。
+
+| | v1（历史格式，≤v4.0.1 仍可读） | v2（ADR-006 R3，当前写出） |
+|---|---|---|
+| 外层结构 | `{version: 1, exportTime, entries: [...]}` | `{schemaVersion: 2, exportTime, vault: {entries: [...]}}` |
+| 墓碑 | 无，删除即物理删除 → 合并会让别处删掉的条目复活 | 含在 `vault.entries` 里（带 `deletedAt`），并已剔除超龄墓碑 |
+
+**v2 为什么换外层键名（`entries` → `vault.entries`）**：旧版读取只认
+`data['entries']` 且 `fromJson` 静默忽略未知字段。若 v2 把墓碑继续写在
+同一个 `entries` 键里，旧版会「看不见 deletedAt 却照单全收」，把已删除条目
+当正常条目显示、再上传一次就把删除彻底抹掉（ADR-006 §10 F5 记录的事故）。
+改成嵌套键后，旧版取 `data['entries']` 得 null，直接报「下载数据为空」并
+**拒绝应用**——改不了旧版，但至少让它 fail-closed，不静默损坏数据。
+代价：升级当天所有设备必须一起升级（版本窗口规则，见 ADR-006 §5）。
+
+相关类型：
+
+- `BackupVersionException`：备份声明版本 > 支持版本时抛出；调用方必须
+  翻译成用户可见错误并中止，绝不能「尽力解析」后写回（C2）。
+- `BackupContents`：解析结果 `entries`（含墓碑）/ `schemaVersion` /
+  `skipped`（单条解析失败被跳过并计数，UI 必须告知，不能静默吞掉）。
+
+## 8. 本地存储格式 schemaVersion
+
+App 侧 `lib/features/vault/data/vault_service.dart`，
+`currentSchemaVersion = 2`（v1 → v2 即新增 `deletedAt` 墓碑字段）。
+
+持久化负载（FlutterSecureStorage key `vault_data`）：
+
+```json
+{
+  "schemaVersion": 2,
+  "entries": [ /* 每条为「策略加密后的条目 JSON」：敏感字段替换为
+                 <field>Encrypted 的 EncryptedData 对象，明文字段被移除 */ ],
+  "updatedAt": "2026-10-31T00:00:00.000Z"
 }
 ```
 
-**便捷属性**:
-- `isSyncing` → status == SyncStatus.syncing
-- `isSuccess` → status == SyncStatus.success
-- `isFailed` → status == SyncStatus.failed
-- `hasConflicts` → status == SyncStatus.conflict
+要点：
 
-### 5.3 SyncResult (同步结果)
+- 写入前先 `pruneExpiredTombstones`，超龄墓碑不落盘、不上传。
+- 写入顺序防损：① 序列化后**回读校验**（解不出或条目数不一致即放弃本次保存）；② 当前主数据留作写前备份 `vault_data.prev`；③ 最后才写主存储区。主数据读不出来时自动回退写前备份（`recoveredFromPrevious` 置位供 UI 提示）。
+- 加密策略按类型分派：`LoginEncryptionStrategy` / `BankCardEncryptionStrategy` / `SecureNoteEncryptionStrategy` / `IdentityEncryptionStrategy`（custom 无策略），继承 `FieldBasedEncryptionStrategy`，各策略用 `encryptedFieldMap` 声明「原字段名 → 加密字段名」，明文字段一律移除，绝不与密文并存。
+
+## 9. 序列化与版本闸门
+
+**统一编解码**：`packages/vaultly_core/lib/src/vault/entry_codec.dart` 的
+`parseVaultEntry` 是本地存储与云端备份共用的唯一 `type → 子类` 分发点
+（此前在 VaultService 与同步页各写一份，已收敛）：
 
 ```dart
-class SyncResult {
-  final bool success;                    // 是否成功
-  final int added;                       // 新增数
-  final int updated;                     // 更新数
-  final int deleted;                     // 删除数
-  final List<SyncConflict> conflicts;    // 冲突列表
-  final DateTime timestamp;              // 时间戳
-  final String? errorMessage;            // 错误信息
-}
+VaultEntry parseVaultEntry(Map<String, dynamic> json) =>
+    switch (entryTypeFromJson(json)) {
+      EntryType.login      => LoginEntry.fromJson(json),
+      EntryType.bankCard   => BankCardEntry.fromJson(json),
+      EntryType.secureNote => SecureNoteEntry.fromJson(json),
+      EntryType.identity   => IdentityEntry.fromJson(json),
+      EntryType.custom     => VaultEntry.fromJson(json),
+    };
 ```
 
-**工厂构造函数**:
-- `SyncResult.success({added, updated, deleted})`
-- `SyncResult.failure(errorMessage)`
-- `SyncResult.withConflicts(conflicts)`
+缺 `type` 抛 `FormatException`，由调用方决定是整份失败（本地存储，
+fail-closed）还是跳过该条（备份导入）。各子类 `fromJson` 通过共享的
+`VaultBaseData.fromJson` 解析公共字段（id/title/createdAt/updatedAt/type/
+customFields/tags/isFavorite/folderId/deletedAt），再补自有字段。
 
-### 5.4 SyncConflict (同步冲突)
+**版本闸门（fail-closed，C2）**，两处独立实现：
+
+| 位置 | 缺版本 | 版本过高 |
+|------|--------|---------|
+| 本地存储（vault_service `_decodePayload`） | 视为 v1 旧数据（无墓碑），按默认值读 | 抛 `VaultException.schemaVersionUnsupported`，不解析；置位 `_schemaVersionBlocked` 后**所有写入也被拒绝**（读不懂就不许覆盖） |
+| 云端备份（BackupPayload.decode） | 按版本键 `schemaVersion` → `version` 顺序回退，缺省 = 1，回退顶层 `entries` 键 | 抛 `BackupVersionException`，中止操作 |
+
+加密数据结构（vaultly_core，`crypto_service.dart`）：
 
 ```dart
-class SyncConflict {
-  final String entryId;           // 冲突条目 ID
-  final String entryTitle;        // 条目标题
-  final ConflictType type;        // 冲突类型
-  final DateTime localModifiedAt; // 本地修改时间
-  final DateTime remoteModifiedAt;// 远程修改时间
+class EncryptedData {          // 单字段密文（AES-GCM）
+  final String cipherText;     // Base64 密文
+  final String iv;             // Base64，12 字节
+  final String authTag;        // Base64，16 字节
+  final int version;           // 加密协议版本
+}
+
+class KeyMaterial {            // Argon2id 派生密钥材料
+  final Uint8List key;         // 256 bit
+  final Uint8List salt;        // 256 bit
+  final String hash;           // 快速验证哈希
+  final Uint8List authKey;     // 校验哈希加固（ADR-006 R1）
+  final String keyTag;         // 密钥标签
+  final String algorithm;      // "argon2id"
+  final int version;
 }
 ```
 
-**ConflictType 枚举**:
+整体信封 `EncryptedEnvelope`（version/format/cipher/kdf/data）携带
+`KdfParams`（algorithm/salt/memoryPowerOf2/iterations/parallelism/keyLength/
+argon2Version），支持 ADR-006 R2 的 DEK/KEK 密钥层次迁移。
 
-```dart
-enum ConflictType {
-  modifyModify,   // 两端都修改了同一记录
-  deleteModify,   // 本地删除，远程修改
-  modifyDelete,   // 本地修改，远程删除
-  addAdd,         // 两端添加了相同 ID
-}
-```
-
-**ConflictResolution 枚举**:
-
-```dart
-enum ConflictResolution {
-  keepLocal,   // 保留本地版本
-  keepRemote,  // 保留远程版本
-  merge,       // 合并 (未来实现)
-  skip,        // 跳过此冲突
-}
-```
-
-### 5.5 SyncHistory (同步历史记录)
-
-```dart
-class SyncHistory {
-  final String id;            // 记录 ID (UUID)
-  final DateTime timestamp;   // 同步时间
-  final bool success;         // 是否成功
-  final int added;            // 新增数
-  final int updated;          // 更新数
-  final int deleted;          // 删除数
-  final int conflicts;        // 冲突数
-  final String? errorMessage; // 错误信息
-}
-```
-
-**存储策略**:
-- 最多保留 100 条历史记录
-- 按时间倒序排列 (最新在前)
-
-## 6. 加密数据模型
-
-### 6.1 EncryptedData (加密数据)
-
-```dart
-class EncryptedData {
-  final String cipherText;   // Base64 编码的密文 (不含认证标签)
-  final String iv;           // Base64 编码的初始化向量 (12 bytes)
-  final String authTag;      // Base64 编码的 GCM 认证标签 (16 bytes)
-  final int version;         // 加密协议版本 (当前 = 1)
-}
-```
-
-**存储大小估算** (每字段):
-- IV: 16 bytes (Base64)
-- AuthTag: 24 bytes (Base64)
-- 密文: ≈ 原文长度 × 4/3 (Base64 开销)
-- 总开销: ≈ 原文长度 + 40 bytes (固定开销)
-
-### 6.2 KeyMaterial (密钥材料)
-
-```dart
-class KeyMaterial {
-  final Uint8List key;       // 派生密钥 (256 bits / 32 bytes)
-  final Uint8List salt;      // 使用的盐值 (256 bits / 32 bytes)
-  final String hash;         // 用于快速验证的哈希值
-  final String algorithm;    // 算法标识 ("argon2id")
-  final int version;         // 版本 (2 = Argon2id)
-}
-```
-
-**便捷属性**:
-- `keyBase64` → Base64 编码的密钥
-- `saltBase64` → Base64 编码的盐值
-
-## 7. ER 关系图
-
-```
-┌─────────────┐       ┌──────────────┐
-│   Folder    │       │  VaultEntry  │
-├─────────────┤       ├──────────────┤
-│ uuid (PK)   │◄──┐   │ id (PK)      │
-│ name        │   │   │ title        │
-│ parentUuid  │───┘   │ type         │
-│ createdAt   │ 1:N   │ folderId(FK) │
-│ updatedAt   │       │ createdAt    │
-└─────────────┘       │ updatedAt    │
-                      │ isFavorite   │
-                      ├──────────────┤
-                      │ LoginEntry   │
-                      │ -username    │
-                      │ -password    │
-                      │ -email       │
-                      │ -url         │
-                      │ -totpSecret  │
-                      │ -notes       │
-                      ├──────────────┤
-                      │BankCardEntry │
-                      │ -cardNumber  │
-                      │ -cvv         │
-                      │ -expiry*     │
-                      ├──────────────┤
-                      │SecureNoteEntry│
-                      │ -content     │
-                      ├──────────────┤
-                      │IdentityEntry │
-                      │ -firstName   │
-                      │ -lastName    │
-                      │ -idNumber    │
-                      └──────┬───────┘
-                             │
-                      ┌──────┴───────┐
-                      │ CustomField  │
-                      ├──────────────┤
-                      │ name         │
-                      │ value        │
-                      │ type         │
-                      │ isSecret     │
-                      └──────────────┘
-
-┌─────────────┐       ┌──────────────┐
-│  SyncConfig │       │ SyncHistory  │
-├─────────────┤       ├──────────────┤
-│ id (PK)     │       │ id (PK)      │
-│ serverUrl   │       │ timestamp    │
-│ username    │       │ success      │
-│ password    │       │ added        │
-│ syncMode    │       │ updated      │
-│ lastSyncAt  │       │ deleted      │
-│ ...         │       │ conflicts    │
-└─────────────┘       └──────────────┘
-```
+**异常契约**：vaultly_core 的 `app_exception.dart` 定义 `AppException`
+基类（message/code/originalError）及 `AuthException` / `CryptoException` /
+`VaultException` / `SyncException` / `NetworkException` 子类；
+`VaultException` 提供命名工厂（`keyNotSet` / `decryptionFailed` /
+`schemaVersionUnsupported` / `writeVerificationFailed` 等），跨层错误一律
+走这套类型，不允许裸字符串。
