@@ -1,0 +1,14 @@
+# 接线门禁的允许清单（批 0，D-010）
+# keep  = 合法未接线（测试设施 / 平台入口 / 故意留白），不计数
+# todo  = 真债，计入棘轮；接完一条删一条，并把 maxUnwired 降一档
+# maxUnwired = 棘轮上限，只许降不许升
+
+# 测试会引用、但生产确实没用（历史遗留，先记账）
+todo vaultStatsProvider
+# 真债：多字段搜索策略写好了、页面没接（批 1 处理）
+todo vaultSearchProvider
+todo vaultFavoritesProvider
+todo vaultTagsProvider
+todo vaultEntriesByTypeProvider
+
+maxUnwired 5

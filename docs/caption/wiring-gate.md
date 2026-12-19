@@ -14,7 +14,7 @@
 ## Plan
 
 - [x] 1. 接线扫描器骨架：扫描 lib 的 provider 与公开 class，报「生产零调用」（entry 1）
-- [ ] 2. 允许清单 keep/todo + 棘轮 maxUnwired，注入假符号须红 | deps: 1
+- [x] 2. 允许清单 keep/todo + 棘轮 maxUnwired，注入假符号须红 | deps: 1（entry 2）
 - [ ] 3. 错误码交叉校验（对 `07-封闭集.md`） | deps: 2
 - [ ] 4. 接进 CI（build-android.yml） | deps: 3
 - [ ] 5. 批 0.5：迁移 marker + 启动自愈 | deps: 1
@@ -25,4 +25,11 @@
 - Decided: 先做只报告不拦截的骨架（避免第一天就把门禁设成红），判定规则＝「除定义文件外 lib 内零引用、且定义文件内也没有第二次出现」；测试有引用单独标注，因为那正是「后端写了、界面没接」的签名。
 - Did: 新增 `tool/wiring_check.dart`（dart:io 纯扫描，无 Flutter 依赖）；首版把同文件内自用算成未接线，产生 26 条假阳性（如 `VaultlyApp` 在 main.dart 里被 runApp 使用），改为「定义文件内出现次数 >1 视为已接线」后收敛到 5 条。
 - Evidence: `dart run tool/wiring_check.dart` → 「扫描 71 个 lib 文件、13 个测试文件 / 未接线 5 个」，逐条：`vaultEntriesByTypeProvider`(:93)、`vaultSearchProvider`(:103, 测试有引用)、`vaultFavoritesProvider`(:125)、`vaultTagsProvider`(:130)、`vaultStatsProvider`(:139, 测试有引用)，全部在 `lib/features/vault/presentation/vault_providers.dart`。ripgrep 复核：这 5 个符号在 lib 内各只有 1 处（就是定义），其中 2 个被 test 引用。
+- Outcome: done
+## 2. 允许清单 + 棘轮：让门禁可长期开着
+
+- Saw: 5 条未接线里，有的是真债（`vaultSearchProvider`），有的可能只是「测试在用、界面另算」，一刀切拦住会让门禁第一天就被关掉；而不拦又变成了纯报告。
+- Decided: 用显式清单把 `keep`（合法未接线）与 `todo`（真债）分开，再加 `maxUnwired` 棘轮：未登记的发现直接失败（新增债必须显式记账），todo 数只许降；清掉一条要同步把上限降一档。
+- Did: 新增 `tool/wiring_allowlist.txt`（5 条 todo + maxUnwired 5），扫描器改为分类输出、未知即失败、并提示「清单里已接线的条目可以删」。
+- Evidence: `dart run tool/wiring_check.dart` → 「未接线 5 个（keep 0 / todo 5 / 上限 5）… OK: 未接线 5 ≤ 上限 5，且没有未登记符号」，exit 0。守卫证明两次：① 临时新建 `lib/__gate_probe.dart` 写 `final probeOrphanProvider = 42;` → 「FAIL 未登记的未接线符号: probeOrphanProvider」，exit 1；② 把上限改成 4 → 「FAIL todo 5 超过棘轮上限 4」，exit 1；两处都还原后 exit 0。
 - Outcome: done
