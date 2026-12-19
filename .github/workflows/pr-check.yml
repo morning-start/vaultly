@@ -43,6 +43,12 @@ jobs:
         # core 是所有端共用的正确性内核，比 App 侧更严格：info 也算失败
         run: dart analyze --fatal-infos
 
+      # 批 0 门禁：让「代码写了、界面没接」在 CI 里可见（D-010）
+      - name: 接线门禁（未接线符号 ≤ 棘轮上限）
+        run: dart run tool/wiring_check.dart
+
+      - name: 错误码目录交叉校验（未登记数 ≤ 棘轮上限）
+        run: dart run tool/code_catalog_check.dart
       - name: 运行测试
         working-directory: packages/vaultly_core
         run: dart test

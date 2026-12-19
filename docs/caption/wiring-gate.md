@@ -16,7 +16,7 @@
 - [x] 1. 接线扫描器骨架：扫描 lib 的 provider 与公开 class，报「生产零调用」（entry 1）
 - [x] 2. 允许清单 keep/todo + 棘轮 maxUnwired，注入假符号须红 | deps: 1（entry 2）
 - [x] 3. 错误码交叉校验（对 `07-封闭集.md`） | deps: 2（entry 3：补登记 20 个既有码，棘轮 0）
-- [ ] 4. 接进 CI（build-android.yml） | deps: 3
+- [x] 4. 接进 CI（build-android.yml + pr-check.yml） | deps: 3（entry 4；CI 首跑待下次 tag/PR）
 - [ ] 5. 批 0.5：迁移 marker + 启动自愈 | deps: 1
 
 ## 1. 扫描器骨架：先让「写了没接线」可见
@@ -39,4 +39,11 @@
 - Decided: 一次把 20 个既有码补登记进 07（用 wire 值，不写常量名），棘轮 `maxUnregisteredCodes` 直接设 0——这比留 20 条债更诚实，因为它们的触发条件在代码里写得清清楚楚。
 - Did: 新增 `tool/code_catalog_check.dart`（扫 lib/ 与 packages/ 的 `code:` 与 `codeXxx = ` 字面量，对照 07 的表格）与 `tool/code_catalog_allow.txt`（棘轮 0）；07 补 20 行并修正计数；05 §7 的「目录共 17 行」同步改为 36。
 - Evidence: `dart run tool/code_catalog_check.dart` → 「目录已登记 36 个；代码里用到 20 个；未登记 0 个（上限 0）… OK」，exit 0；守卫证明：临时写入带 `code: 'ZZZ_NOT_REGISTERED'` 的 `lib/__code_probe.dart` → 「未登记 1 个（上限 0）」+「FAIL」，exit 1，删除后 exit 0；`node docs/caption/check_codes.mjs` → 「登记 36 个码（去重 36）/ OK」，文档侧与代码侧对齐。
+- Outcome: done
+## 4. 把两道门禁接进 CI
+
+- Saw: 两个工具都只能手动跑，CI 不跑就等于没有——批 0 的价值全在「每次提交都算一遍」。
+- Decided: 接在 `analyze-and-test` 的「运行代码分析」之后、「运行测试」之前：两条都是纯 `dart run`，无 Flutter 依赖、秒级完成，失败原因会直接指向符号或错误码。
+- Did: `build-android.yml` 与 `pr-check.yml` 各加两步：接线门禁、错误码交叉校验。
+- Evidence: 两个文件里各出现 2 处（`build-android.yml:58/61`、`pr-check.yml:48/51`）；本地等价命令 `dart run tool/wiring_check.dart` → 「OK: 未接线 5 ≤ 上限 5」、`dart run tool/code_catalog_check.dart` → 「OK: 未登记 0 ≤ 上限 0」。CI 首跑要等下一次 tag 或 PR（本轮未推 tag）。
 - Outcome: done

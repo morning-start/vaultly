@@ -53,6 +53,12 @@ jobs:
       - name: 运行代码分析
         run: flutter analyze
 
+      # 批 0 门禁：让「代码写了、界面没接」在 CI 里可见（D-010）
+      - name: 接线门禁（未接线符号 ≤ 棘轮上限）
+        run: dart run tool/wiring_check.dart
+
+      - name: 错误码目录交叉校验（未登记数 ≤ 棘轮上限）
+        run: dart run tool/code_catalog_check.dart
       - name: 运行测试
         run: flutter test
 
