@@ -1,0 +1,28 @@
+# Caption: 批 0 接线门禁 + 批 0.5 迁移自愈（Vaultly）
+
+- Task: 落地设计里的批 0（让「代码写了、界面没接」变成可数指标）与批 0.5（DEK 迁移被打断后能自愈），不改任何界面文案与交互。
+- Criteria:
+  - C1 `dart run tool/wiring_check.dart` 能列出当前「生产零调用」的公开符号，并给出 `file:line`。
+  - C2 允许清单 + 棘轮：`maxUnwired` 只降不升；人为新增一个未接线 provider 时必须 exit 1。
+  - C3 错误码交叉校验：代码里出现的 `code:` 常量必须在 `docs/design/07-封闭集.md` 里登记，未登记的计入 todo 并受棘轮约束。
+  - C4 批 0 接入 CI（`build-android.yml` 的 analyze-and-test 步骤）。
+  - C5 批 0.5：迁移 marker 存在且数据只能用旧密钥解开时，启动自动完成迁移；有测试覆盖。
+- Gate: `dart run tool/wiring_check.dart` exit 0 且 `flutter test` 全绿；每项另有自己的验收命令。
+- Flow: A（改代码）。
+- Approved: 用户「可以，补充」——批准上一轮建议的批 0 + 批 0.5（改代码需点名，这里已点名）。
+
+## Plan
+
+- [x] 1. 接线扫描器骨架：扫描 lib 的 provider 与公开 class，报「生产零调用」（entry 1）
+- [ ] 2. 允许清单 keep/todo + 棘轮 maxUnwired，注入假符号须红 | deps: 1
+- [ ] 3. 错误码交叉校验（对 `07-封闭集.md`） | deps: 2
+- [ ] 4. 接进 CI（build-android.yml） | deps: 3
+- [ ] 5. 批 0.5：迁移 marker + 启动自愈 | deps: 1
+
+## 1. 扫描器骨架：先让「写了没接线」可见
+
+- Saw: lib 里 71 个 dart 文件，无任何工具能回答「这个 provider/类有没有被界面用过」。手写统计会漏，因为同一文件内自用、测试引用、路由字符串调用是三种不同情况。
+- Decided: 先做只报告不拦截的骨架（避免第一天就把门禁设成红），判定规则＝「除定义文件外 lib 内零引用、且定义文件内也没有第二次出现」；测试有引用单独标注，因为那正是「后端写了、界面没接」的签名。
+- Did: 新增 `tool/wiring_check.dart`（dart:io 纯扫描，无 Flutter 依赖）；首版把同文件内自用算成未接线，产生 26 条假阳性（如 `VaultlyApp` 在 main.dart 里被 runApp 使用），改为「定义文件内出现次数 >1 视为已接线」后收敛到 5 条。
+- Evidence: `dart run tool/wiring_check.dart` → 「扫描 71 个 lib 文件、13 个测试文件 / 未接线 5 个」，逐条：`vaultEntriesByTypeProvider`(:93)、`vaultSearchProvider`(:103, 测试有引用)、`vaultFavoritesProvider`(:125)、`vaultTagsProvider`(:130)、`vaultStatsProvider`(:139, 测试有引用)，全部在 `lib/features/vault/presentation/vault_providers.dart`。ripgrep 复核：这 5 个符号在 lib 内各只有 1 处（就是定义），其中 2 个被 test 引用。
+- Outcome: done
