@@ -60,5 +60,13 @@
 - 门禁：`dart run tool/wiring_check.dart` → `OK: 未接线 5 ≤ 上限 5，且没有未登记符号`（exit 0）；`dart run tool/code_catalog_check.dart` → `OK: 未登记 0 ≤ 上限 0`（exit 0）；`flutter test` → `+104: All tests passed!`；`flutter analyze` → No issues found。
 - 判据：C1 ✅ 扫描器报 5 个零调用 provider 且带 `file:line`；C2 ✅ 允许清单 + 棘轮，注入假 provider 与降档到 4 都 exit 1；C3 ✅ 20 个既有错误码补登记（目录 17→36），注入 `ZZZ_NOT_REGISTERED` exit 1，棘轮 0；C4 ✅ 两个工作流各加两步（`build-android.yml:58/61`、`pr-check.yml:48/51`），本地等价命令绿——**CI 首跑未验证**，见下；C5 ✅ 标记 + 回退清理，测试断言标记与 wrappedDek 均被清。
 - 死路：① 扫描器首版把「同文件内自用」算成未接线，26 条假阳性，改为定义文件内二次出现即视为已接线后收敛到 5 条；② 校验器的探针首版写在字符串里（`\'ZZZ…\'`），正则匹配不到，改成真实的 `code:` 字面量才复现；③ 07 目录那条记的是常量名 `codeBackupVersionUnsupported`，与线上 wire 值 `BACKUP_VERSION_UNSUPPORTED` 永远对不上——已按值登记。
-- 未验证：① CI 里那两步的首跑（本轮没推 tag、没开 PR，本地等价命令通过）；② 真机升级路径（4.0.3 的回退已在单测覆盖，但没有在真机上走一遍）。
+- 未验证：① ~~CI 里那两步的首跑~~ → 已补证（entry 6，run 50500678431 步骤 7/8 均 success）；② 真机升级路径（4.0.3 的回退已在单测覆盖，但没有在真机上走一遍）。
+
+## 6. 补证 C4：门禁在 CI 里真的跑了（并修掉一个自己的疏漏）
+
+- Saw: 第一次 `workflow_dispatch` 跑出来的 analyze job **没有**那两步（步骤号 6→7 直接到「运行测试」）。核查发现：批 0 的 6 个提交只落在本地，`origin/main` 还停在 `86653dc`——dispatch 构建的是远端代码，跑的自然是没有门禁的版本。
+- Decided: 先 `git push` 再重新 dispatch，不把「工作流文件里有这两步」当成「CI 跑过」；这也是本轮唯一一次「看起来绿了但证据不成立」的苗头。
+- Did: 推送 6 个提交（`86653dc..d64c77c`），重新 dispatch（run 50500678431），取消旧的那次。
+- Evidence: run 50500678431 的「代码分析和测试」job 步骤清单——`6. 运行代码分析 -> success`、**`7. 接线门禁（未接线符号 ≤ 棘轮上限） -> success`**、**`8. 错误码目录交叉校验（未登记数 ≤ 棘轮上限） -> success`**、`9. 运行测试 -> success`，job 结论 `completed/success`。
+- Outcome: done
 - 计划结局：5 项全部 `[x]`，无阻塞、无删除项。下一步（仍是设计里的批 1/2）：搜索接线、改密/清空入口——都在 `docs/design/03-修复方案.md` 的批次表里，未开工。
