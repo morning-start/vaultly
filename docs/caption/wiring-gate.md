@@ -6,7 +6,7 @@
   - C2 允许清单 + 棘轮：`maxUnwired` 只降不升；人为新增一个未接线 provider 时必须 exit 1。
   - C3 错误码交叉校验：代码里出现的 `code:` 常量必须在 `docs/design/07-封闭集.md` 里登记，未登记的计入 todo 并受棘轮约束。
   - C4 批 0 接入 CI（`build-android.yml` 的 analyze-and-test 步骤）。
-  - C5 批 0.5：迁移 marker 存在且数据只能用旧密钥解开时，启动自动完成迁移；有测试覆盖。
+  - C5 批 0.5：迁移 marker 存在且数据只能用旧密钥解开时，解锁能读回数据并清掉半完成状态（DEK + 标记），下次解锁重新迁移；有测试覆盖。
 - Gate: `dart run tool/wiring_check.dart` exit 0 且 `flutter test` 全绿；每项另有自己的验收命令。
 - Flow: A（改代码）。
 - Approved: 用户「可以，补充」——批准上一轮建议的批 0 + 批 0.5（改代码需点名，这里已点名）。
@@ -17,7 +17,7 @@
 - [x] 2. 允许清单 keep/todo + 棘轮 maxUnwired，注入假符号须红 | deps: 1（entry 2）
 - [x] 3. 错误码交叉校验（对 `07-封闭集.md`） | deps: 2（entry 3：补登记 20 个既有码，棘轮 0）
 - [x] 4. 接进 CI（build-android.yml + pr-check.yml） | deps: 3（entry 4；CI 首跑待下次 tag/PR）
-- [ ] 5. 批 0.5：迁移 marker + 启动自愈 | deps: 1
+- [x] 5. 批 0.5：迁移 marker + 启动自愈 | deps: 1（entry 5；口径修正见条目）
 
 ## 1. 扫描器骨架：先让「写了没接线」可见
 
@@ -46,4 +46,12 @@
 - Decided: 接在 `analyze-and-test` 的「运行代码分析」之后、「运行测试」之前：两条都是纯 `dart run`，无 Flutter 依赖、秒级完成，失败原因会直接指向符号或错误码。
 - Did: `build-android.yml` 与 `pr-check.yml` 各加两步：接线门禁、错误码交叉校验。
 - Evidence: 两个文件里各出现 2 处（`build-android.yml:58/61`、`pr-check.yml:48/51`）；本地等价命令 `dart run tool/wiring_check.dart` → 「OK: 未接线 5 ≤ 上限 5」、`dart run tool/code_catalog_check.dart` → 「OK: 未登记 0 ≤ 上限 0」。CI 首跑要等下一次 tag 或 PR（本轮未推 tag）。
+- Outcome: done
+## 5. 批 0.5：迁移标记——让「开过头」的中断状态可见且可清理
+
+- Saw: 4.0.3 的回退逻辑能救回数据，但「迁移开过头」这件事本身在设备上是隐形的：`vault_dek_wrapped` 存在不代表迁移完成，谁也没记录过「这次重加密有没有做完」。用户报障时只能靠现象反推。
+- Decided: 加一个最小标记 `dek_migration_pending`——重加密**开始前**写入、确认完成或回滚后删除；回退成功时连同那个没派上用场的 DEK 一起清掉。标记只做「可见 + 清理」，不在回退回调里立刻重跑迁移（避免从 fallback 路径重入 rekey）。
+- 计划修正：C5 原文写「启动自动**完成**迁移」，但实现是「本次解锁读回数据并清掉半完成状态，下次解锁重新走完整迁移」。按证据改口径，不把话说过头。
+- Did: `auth_service.dart` 三方法（`hasPendingDekMigration`/`markDekMigrationPending`/`clearDekMigrationPending`）；`auth_notifier._migrateToDek` 在 rekey 前后立/清标记、失败且原本无 DEK 时一并回滚；`discardStaleDek` 清标记；新增测试「迁移标记：中断状态可见，回退后一并清干净」。
+- Evidence: `flutter test` → `+104: All tests passed!`（新增 1 条）；`flutter analyze` → No issues found；两条门禁 `OK: 未接线 5 ≤ 上限 5`、`OK: 未登记 0 ≤ 上限 0`；测试日志出现「Auth: 已丢弃未完成迁移的 DEK」并断言标记与 wrappedDek 均为 false。
 - Outcome: done

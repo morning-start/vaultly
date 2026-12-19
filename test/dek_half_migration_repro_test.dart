@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vaultly/features/auth/data/auth_service.dart';
 import 'package:vaultly/features/auth/data/biometric_service.dart';
+import 'package:vaultly/features/auth/domain/auth_notifier.dart';
 import 'package:vaultly/features/vault/data/vault_service.dart';
 import 'package:vaultly/features/vault/domain/vault_notifier.dart';
 import 'package:vaultly_core/vaultly_core.dart';
@@ -130,5 +131,23 @@ void main() {
     expect(notifier.state.recoveredFromStaleDek, isFalse)
     ;
     expect(cleaned, isFalse, reason: '正常路径不许误删 DEK');
+  });
+
+  test('迁移标记：中断状态可见，回退后一并清干净', () async {
+    await seedHalfMigrated();
+    // 模拟「迁移开过头」：DEK 已写、标记也已立，但 rekey 没做完
+    await auth.markDekMigrationPending();
+    expect(await auth.hasPendingDekMigration(), isTrue);
+
+    final notifier = AuthNotifier(auth, _FakeBiometricService());
+    await notifier.unlock(master);
+
+    // 解锁拿到的是那个 DEK，因此能给出回退密钥；标记仍在，说明状态可见
+    expect(notifier.fallbackMasterSecret(), isNotNull);
+    expect(await auth.hasPendingDekMigration(), isTrue);
+
+    await notifier.discardStaleDek();
+    expect(await auth.hasPendingDekMigration(), isFalse, reason: '回退后标记要清掉');
+    expect(await auth.hasWrappedDek(), isFalse, reason: '未完成迁移的 DEK 要删掉');
   });
 }

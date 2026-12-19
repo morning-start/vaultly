@@ -26,6 +26,13 @@ class AuthService {
   /// 被 KEK 包装的数据加密密钥（DEK）
   static const _keyWrappedDek = 'vault_dek_wrapped';
 
+  /// 「DEK 迁移已开始、尚未确认完成」的标记
+  ///
+  /// 迁移的顺序是「先落盘 DEK，再重加密数据」。若进程在这两步之间被杀，
+  /// 数据仍由 masterSecret 加密、却已经存在一个 DEK —— 下次解锁会拿 DEK 去解，
+  /// 直接表现为「保险库解密失败」。标记让这种半完成状态可见、可清理。
+  static const _keyDekMigrationMarker = 'dek_migration_pending';
+
   static const _keyBiometricEncryptionKey = 'biometric_encryption_key';
   static const _keyFailedAttempts = 'failed_attempts';
   static const _keyLockedUntil = 'locked_until';
@@ -181,6 +188,20 @@ class AuthService {
   Future<void> clearWrappedDek() async {
     await _secureStorage.delete(key: _keyWrappedDek);
   }
+
+  /// 迁移是否处于「已开始、未确认完成」的状态（进程中途被杀会留下它）
+  Future<bool> hasPendingDekMigration() async {
+    final value = await _secureStorage.read(key: _keyDekMigrationMarker);
+    return value != null && value.isNotEmpty;
+  }
+
+  /// 在重加密开始前立标记
+  Future<void> markDekMigrationPending() =>
+      _secureStorage.write(key: _keyDekMigrationMarker, value: '1');
+
+  /// 迁移确认完成（或已回滚）后清标记
+  Future<void> clearDekMigrationPending() =>
+      _secureStorage.delete(key: _keyDekMigrationMarker);
 
   /// 校验主密码并返回密钥材料；密码错误返回 null。
   ///

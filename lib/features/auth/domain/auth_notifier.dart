@@ -112,6 +112,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final secret = _masterSecret;
     if (secret == null) return;
     await _authService.clearWrappedDek();
+    await _authService.clearDekMigrationPending();
     _encryptionKey = secret;
     keyRecacher?.call(secret);
     debugPrint('Auth: 已丢弃未完成迁移的 DEK，下次解锁会重新迁移');
@@ -359,7 +360,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
     try {
       final dek = await _authService.ensureDek(masterSecret);
+      // 先立标记：rekey 途中被杀会留下它，下次解锁据此知道「迁移开过头、没做完」
+      await _authService.markDekMigrationPending();
       await keyMigrator!(masterSecret, dek);
+      await _authService.clearDekMigrationPending();
 
       _encryptionKey = dek;
       keyRecacher?.call(dek);
@@ -368,6 +372,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       debugPrint('Auth: DEK 迁移失败，保留原密钥体系: $e');
       if (!hadDek) {
         await _authService.clearWrappedDek();
+        await _authService.clearDekMigrationPending();
       }
       // 会话密钥仍是 masterSecret，数据可正常读取
     }
