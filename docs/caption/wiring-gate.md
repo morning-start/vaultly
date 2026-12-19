@@ -55,3 +55,10 @@
 - Did: `auth_service.dart` 三方法（`hasPendingDekMigration`/`markDekMigrationPending`/`clearDekMigrationPending`）；`auth_notifier._migrateToDek` 在 rekey 前后立/清标记、失败且原本无 DEK 时一并回滚；`discardStaleDek` 清标记；新增测试「迁移标记：中断状态可见，回退后一并清干净」。
 - Evidence: `flutter test` → `+104: All tests passed!`（新增 1 条）；`flutter analyze` → No issues found；两条门禁 `OK: 未接线 5 ≤ 上限 5`、`OK: 未登记 0 ≤ 上限 0`；测试日志出现「Auth: 已丢弃未完成迁移的 DEK」并断言标记与 wrappedDek 均为 false。
 - Outcome: done
+## 收尾：本轮结论
+
+- 门禁：`dart run tool/wiring_check.dart` → `OK: 未接线 5 ≤ 上限 5，且没有未登记符号`（exit 0）；`dart run tool/code_catalog_check.dart` → `OK: 未登记 0 ≤ 上限 0`（exit 0）；`flutter test` → `+104: All tests passed!`；`flutter analyze` → No issues found。
+- 判据：C1 ✅ 扫描器报 5 个零调用 provider 且带 `file:line`；C2 ✅ 允许清单 + 棘轮，注入假 provider 与降档到 4 都 exit 1；C3 ✅ 20 个既有错误码补登记（目录 17→36），注入 `ZZZ_NOT_REGISTERED` exit 1，棘轮 0；C4 ✅ 两个工作流各加两步（`build-android.yml:58/61`、`pr-check.yml:48/51`），本地等价命令绿——**CI 首跑未验证**，见下；C5 ✅ 标记 + 回退清理，测试断言标记与 wrappedDek 均被清。
+- 死路：① 扫描器首版把「同文件内自用」算成未接线，26 条假阳性，改为定义文件内二次出现即视为已接线后收敛到 5 条；② 校验器的探针首版写在字符串里（`\'ZZZ…\'`），正则匹配不到，改成真实的 `code:` 字面量才复现；③ 07 目录那条记的是常量名 `codeBackupVersionUnsupported`，与线上 wire 值 `BACKUP_VERSION_UNSUPPORTED` 永远对不上——已按值登记。
+- 未验证：① CI 里那两步的首跑（本轮没推 tag、没开 PR，本地等价命令通过）；② 真机升级路径（4.0.3 的回退已在单测覆盖，但没有在真机上走一遍）。
+- 计划结局：5 项全部 `[x]`，无阻塞、无删除项。下一步（仍是设计里的批 1/2）：搜索接线、改密/清空入口——都在 `docs/design/03-修复方案.md` 的批次表里，未开工。
