@@ -15,7 +15,7 @@
 
 - [x] 1. 接线扫描器骨架：扫描 lib 的 provider 与公开 class，报「生产零调用」（entry 1）
 - [x] 2. 允许清单 keep/todo + 棘轮 maxUnwired，注入假符号须红 | deps: 1（entry 2）
-- [ ] 3. 错误码交叉校验（对 `07-封闭集.md`） | deps: 2
+- [x] 3. 错误码交叉校验（对 `07-封闭集.md`） | deps: 2（entry 3：补登记 20 个既有码，棘轮 0）
 - [ ] 4. 接进 CI（build-android.yml） | deps: 3
 - [ ] 5. 批 0.5：迁移 marker + 启动自愈 | deps: 1
 
@@ -32,4 +32,11 @@
 - Decided: 用显式清单把 `keep`（合法未接线）与 `todo`（真债）分开，再加 `maxUnwired` 棘轮：未登记的发现直接失败（新增债必须显式记账），todo 数只许降；清掉一条要同步把上限降一档。
 - Did: 新增 `tool/wiring_allowlist.txt`（5 条 todo + maxUnwired 5），扫描器改为分类输出、未知即失败、并提示「清单里已接线的条目可以删」。
 - Evidence: `dart run tool/wiring_check.dart` → 「未接线 5 个（keep 0 / todo 5 / 上限 5）… OK: 未接线 5 ≤ 上限 5，且没有未登记符号」，exit 0。守卫证明两次：① 临时新建 `lib/__gate_probe.dart` 写 `final probeOrphanProvider = 42;` → 「FAIL 未登记的未接线符号: probeOrphanProvider」，exit 1；② 把上限改成 4 → 「FAIL todo 5 超过棘轮上限 4」，exit 1；两处都还原后 exit 0。
+- Outcome: done
+## 3. 错误码交叉校验：一跑就发现目录漏了 20 个码
+
+- Saw: 设计文档里说目录共 17 个码，但把「代码里出现的 `code:` 字面量」与目录做交叉校验后，实际用到 20 个、其中 **20 个未登记**——`AUTH_*`/`CRYPTO_*`/`NETWORK_*`/`SYNC_*`/`VAULT_*` 全在代码里，目录里一个都没有；目录里那条 `codeBackupVersionUnsupported` 记的是**常量名**，而线上传的是值 `BACKUP_VERSION_UNSUPPORTED`，两边永远对不上。
+- Decided: 一次把 20 个既有码补登记进 07（用 wire 值，不写常量名），棘轮 `maxUnregisteredCodes` 直接设 0——这比留 20 条债更诚实，因为它们的触发条件在代码里写得清清楚楚。
+- Did: 新增 `tool/code_catalog_check.dart`（扫 lib/ 与 packages/ 的 `code:` 与 `codeXxx = ` 字面量，对照 07 的表格）与 `tool/code_catalog_allow.txt`（棘轮 0）；07 补 20 行并修正计数；05 §7 的「目录共 17 行」同步改为 36。
+- Evidence: `dart run tool/code_catalog_check.dart` → 「目录已登记 36 个；代码里用到 20 个；未登记 0 个（上限 0）… OK」，exit 0；守卫证明：临时写入带 `code: 'ZZZ_NOT_REGISTERED'` 的 `lib/__code_probe.dart` → 「未登记 1 个（上限 0）」+「FAIL」，exit 1，删除后 exit 0；`node docs/caption/check_codes.mjs` → 「登记 36 个码（去重 36）/ OK」，文档侧与代码侧对齐。
 - Outcome: done
