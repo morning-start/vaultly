@@ -19,11 +19,12 @@ Vaultly 使用 GitHub Actions 作为 CI/CD 平台，实现了以下自动化流�
 
 - **代码质量检查**：自动格式化检查、静态分析、单元测试
 - **多架构 Android 构建**：支持 ARM64、ARMv7、x86_64 架构
+- **iOS 构建**：macOS Runner 构建未签名 IPA（发布产物需自行签名）
 - **自动发布**：推送到 GitHub Releases
 
 ## 工作流文件
 
-### 1. Build Android (`build-android.yml`)
+### 1. Build Android & iOS (`build-android.yml`)
 
 **路径**: `.github/workflows/build-android.yml`
 
@@ -31,6 +32,7 @@ Vaultly 使用 GitHub Actions 作为 CI/CD 平台，实现了以下自动化流�
 - 代码分析和测试
 - 多架构 APK 构建（arm64、arm、x86_64）
 - Android App Bundle (AAB) 构建
+- iOS Release 未签名构建，打包为未签名 IPA
 - 自动发布到 GitHub Releases
 
 **任务流程**:
@@ -41,17 +43,14 @@ Vaultly 使用 GitHub Actions 作为 CI/CD 平台，实现了以下自动化流�
 │ 代码分析和测试   │
 └────────┬────────┘
          │
-    ┌────┴────┐
-    │         │
-    ▼         ▼
-┌─────────┐ ┌─────────┐
-│build-   │ │build-   │
-│android- │ │android- │
-│apk      │ │aab      │
-│APK构建  │ │AAB构建  │
-└────┬────┘ └────┬────┘
-     │           │
-     └─────┬─────┘
+  ┌──────┼──────────┐
+  │      │          │
+  ▼      ▼          ▼
+┌──────┐┌──────┐┌──────────┐
+│apk   ││aab   ││build-ios │
+│构建  ││构建  ││iOS 未签名│
+└──┬───┘└──┬───┘└────┬─────┘
+   └───────┴─────────┘
            ▼
     ┌─────────────┐
     │   release   │
@@ -68,6 +67,7 @@ Vaultly 使用 GitHub Actions 作为 CI/CD 平台，实现了以下自动化流�
 - 静态代码分析
 - 单元测试
 - Android Debug 构建测试
+- iOS 模拟器 Debug 构建测试（macOS Runner）
 
 **任务流程**:
 
@@ -88,7 +88,7 @@ Vaultly 使用 GitHub Actions 作为 CI/CD 平台，实现了以下自动化流�
 
 ## 触发条件
 
-### Build Android 工作流
+### Build Android & iOS 工作流
 
 | 触发方式 | 条件 | 执行内容 |
 |---------|------|---------|
@@ -167,22 +167,43 @@ Job: build-android-aab
    - `app-release.aab` → `vaultly-{版本}-android.aab`
 7. 上传构建产物
 
-### 阶段 4: GitHub Releases 发布
+### 阶段 4: iOS 未签名构建
+
+```yaml
+Job: build-ios
+依赖: analyze-and-test
+运行环境: macos-latest
+```
+
+**执行步骤**:
+1. 检出代码
+2. 设置 Flutter 环境
+3. 缓存 CocoaPods 并获取项目依赖
+4. 构建未签名 Release：
+   ```bash
+   flutter build ios --release --no-codesign --no-pub
+   ```
+5. 将 `build/ios/iphoneos/Runner.app` 打包为 `Payload/` 结构的未签名 IPA
+6. 上传 `vaultly-{版本}-ios-unsigned.ipa` 产物
+
+> 说明：iOS 产物不做代码签名；发布到 Releases 的 IPA 需使用 Apple 开发者证书自行签名后安装。仓库已配置 Face ID、相机、相册的 `Info.plist` 用途说明。
+
+### 阶段 5: GitHub Releases 发布
 
 ```yaml
 Job: release
-依赖: build-android-apk, build-android-aab
+依赖: build-android, build-ios
 触发条件: 推送标签 v*
 ```
 
 **执行步骤**:
 1. 检出代码
-2. 下载所有构建产物
+2. 下载 Android 与 iOS 构建产物
 3. 整理产物文件
 4. 创建 GitHub Release:
    - 自动检测预发布版本（标签包含 `alpha`、`beta`、`rc`）
    - 自动生成发布说明
-   - 上传所有 APK 和 AAB 文件
+   - 上传所有 APK、AAB 与未签名 IPA 文件
 
 ## 发布流程
 
@@ -206,6 +227,7 @@ git push origin v1.0.0
 | `vaultly-{版本}-android-arm.apk` | ARMv7 架构 APK | 旧 Android 设备 |
 | `vaultly-{版本}-android-x86_64.apk` | x86_64 架构 APK | Android 模拟器 |
 | `vaultly-{版本}-android.aab` | App Bundle | Google Play 商店 |
+| `vaultly-{版本}-ios-unsigned.ipa` | 未签名 IPA（需自行签名） | iPhone / iPad（iOS 13.0+） |
 
 ### 版本号规则
 

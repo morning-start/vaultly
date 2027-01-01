@@ -42,7 +42,7 @@
 | 平台 | 支持状态 | 下载 |
 |------|---------|------|
 | Android | ✅ 完全支持 | [Releases](https://github.com/morning-start/vaultly/releases) |
-| iOS | 🚧 开发中 | - |
+| iOS | ✅ 构建支持（未签名 IPA，需自行签名） | [Releases](https://github.com/morning-start/vaultly/releases) |
 | Windows | 🚧 开发中 | - |
 | macOS | 🚧 开发中 | - |
 | Linux | 🚧 开发中 | - |
@@ -61,11 +61,20 @@
 
 > **提示**: 首次安装可能需要在设置中允许"未知来源"应用安装
 
+### iOS
+
+1. 访问 [Releases 页面](https://github.com/morning-start/vaultly/releases)，下载 `vaultly-{版本}-ios-unsigned.ipa`
+2. 使用 Xcode、Apple Configurator 或第三方签名工具，以您的 Apple 开发者证书签名
+3. 签名后安装到 iPhone / iPad
+
+> **提示**: 仓库发布的 IPA 为未签名产物，不能直接安装；需要自备 Apple 开发者签名环境。已配置 Face ID、相机、相册权限说明。
+
 ### 系统要求
 
 - **Android**: 6.0 (API 23) 或更高版本
+- **iOS**: iOS 13.0 或更高版本
 - **存储空间**: 至少 50MB 可用空间
-- **权限**: 相机（用于二维码扫描）
+- **权限**: 相机（用于二维码扫描）、Face ID / Touch ID（可选）、相册（可选）
 
 ---
 
@@ -131,6 +140,12 @@ flutter build apk --release --split-per-abi
 
 # Android App Bundle
 flutter build appbundle --release
+
+# iOS（需 macOS + Xcode；未签名构建，产物为 build/ios/iphoneos/Runner.app）
+flutter build ios --release --no-codesign
+
+# iOS（已配置签名时直接导出 IPA）
+flutter build ipa --release
 ```
 
 ---

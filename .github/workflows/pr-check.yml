@@ -152,10 +152,39 @@ jobs:
       - name: 构建 Android Debug APK
         run: flutter build apk --debug --no-pub
 
+  # iOS 构建测试：macOS Runner 上编译模拟器包，验证 Xcode 工程与 Pod 依赖
+  build-ios-test:
+    name: iOS 构建测试
+    runs-on: macos-latest
+    needs: [analyze-and-test]
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 设置 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      # Flutter 依赖缓存命中时跳过网络请求
+      - name: 获取依赖（优先离线）
+        id: pub-offline
+        run: flutter pub get --offline
+        continue-on-error: true
+
+      - name: 获取依赖（在线回退）
+        if: steps.pub-offline.conclusion != 'success'
+        run: flutter pub get
+
+      - name: 构建 iOS 模拟器 Debug 包
+        run: flutter build ios --debug --simulator --no-pub
+
   # PR 检查汇总
   pr-check-summary:
     name: PR 检查汇总
-    needs: [core-test, analyze-and-test, build-android-test]
+    needs: [core-test, analyze-and-test, build-android-test, build-ios-test]
     runs-on: ubuntu-latest
     if: always()
 
@@ -165,12 +194,14 @@ jobs:
           echo "core 包分析/测试: ${{ needs.core-test.result }}"
           echo "代码分析/测试: ${{ needs.analyze-and-test.result }}"
           echo "Android 构建: ${{ needs.build-android-test.result }}"
+          echo "iOS 构建: ${{ needs.build-ios-test.result }}"
 
       - name: 检查是否通过
         if: |
           needs.core-test.result != 'success' ||
           needs.analyze-and-test.result != 'success' ||
-          needs.build-android-test.result != 'success'
+          needs.build-android-test.result != 'success' ||
+          needs.build-ios-test.result != 'success'
         run: |
           echo "❌ PR 检查未通过"
           exit 1
