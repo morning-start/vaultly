@@ -5,6 +5,29 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 并且本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.1.0] - 2027-01-01
+
+> ⚠ 本地数据与备份格式升级到 v3：升级后旧版客户端会拒绝读取（fail-closed），请把所有设备一起升级再同步。
+
+### 新增
+- **以账号为中心的附庸凭据模型**
+  - 账号（原「登录」条目）成为唯一入口，密码、2FA、恢复码等作为账号下的附庸凭据统一管理
+  - 支持多条密码与历史密码：更换当前主密码时旧密码自动归档，不再手填历史
+  - 支持多条 TOTP（主验证器 / 备用验证器），保留二维码里的 digits / period / algorithm 参数
+  - 支持恢复码（默认折叠）、API Key、安全问题与自定义凭据
+  - 新建默认进入账号表单；详情页、列表胶囊、密码健康统计、搜索（匹配附庸标签但不搜密钥）同步适配
+- **存储与备份 schema v3**
+  - 附庸列表整段 JSON 加密为 `credentialsEncrypted`，不再落盘旧 `password` / `totpSecret` 标量
+  - 旧 v2 本地数据与备份在读取时自动抬升为主附庸，保存时统一写 v3
+  - 本地与备份版本闸门升至 3，旧版读到 v3 保持 fail-closed
+
+### 修复
+- **新建/编辑条目时顶部「取消 / 标题 / 保存」文字互相覆盖**（#2）
+  - 顶栏容器宽度撑满屏幕，左右按钮不再挤进居中标题区域；同时修复条目详情页、回收站顶栏的同类问题
+
+### 测试
+- 新增账号附庸模型、表单合并、多 TOTP 详情页、TOTP 参数、顶栏布局回归测试；App 115 个用例 + 核心包 99 个用例全过
+
 ## [4.0.1] - 2026-10-31
 
 ### 修复
@@ -343,7 +366,8 @@
 
 ---
 
-[未发布]: https://github.com/morning-start/vaultly/compare/v4.0.1...HEAD
+[未发布]: https://github.com/morning-start/vaultly/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/morning-start/vaultly/releases/tag/v4.1.0
 [4.0.1]: https://github.com/morning-start/vaultly/releases/tag/v4.0.1
 [3.0.0]: https://github.com/morning-start/vaultly/releases/tag/v3.0.0
 [2.5.1]: https://github.com/morning-start/vaultly/releases/tag/v2.5.1
