@@ -32,6 +32,7 @@ related: [08-多客户端架构与信任边界.md]
 | 存储文件泄露 | 离线字典攻击主密码 | Argon2id-id 64MB/3 轮；校验值经 HKDF 域分离（§3.3） |
 | 校验值泄露 | 直接爆破 sha256 | v2 校验值来自 Argon2id 输出而非快速哈希；定长时间比较 |
 | 恶意 App | 读取沙盒 / 剪贴板嗅探 | 应用沙盒；剪贴板自动清除 |
+| iOS 元数据交系统 | 系统凭据身份库中的域名与用户名 | 仅提交 `(域名, 用户名)`，不交密码等秘密；首次启用明示、支持关闭清空（§4.3） |
 | 网络截获 | WebDAV 传输窃听 / 服务端窥探 | 端到端加密，服务器只见密文；HTTPS 传输 |
 | 云端备份被篡改 | 篡改盐值 / KDF 参数 | 文件头受 GCM 隐式认证，篡改必解密失败（§5） |
 | 在线暴力尝试 | 反复试密码 | 渐进式锁定：5 次失败锁 5 分钟，10 次锁 30 分钟（auth_service.dart:35-36） |
@@ -155,6 +156,21 @@ DEK 不存在（旧版本升级）时走迁移路径：先用 masterSecret 解�
 - **墓碑**：删除即打 `deletedAt` 标记，30 天保留，可恢复；彻底删除才抹除
 - **解密失败即停**：条目解密失败不保留可疑内存态，避免坏数据覆盖磁盘
 - **clear 旗标**：copyWith 提供 clearPassword/clearTotpSecret 等，确保敏感字段能真正置空
+
+### 4.3 iOS 自动填充（Credential Provider，ADR-006 §4.4 / D-015）
+
+| 数据 | 位置 | 内容 | 保护 |
+|------|------|------|------|
+| 系统凭据身份索引 | `ASCredentialIdentityStore` | `(域名, 用户名)` + recordIdentifier + 展示标题 | 受设备锁保护，但不在 Vaultly 密文内；首次启用时明示 |
+| 扩展可见元数据索引 | App Group `group.com.example.vaultly/autofill_index.json` | id / 标题 / 用户名 / 域名 | App Group 沙盒 + 文件保护（首次解锁后可用） |
+| 加密密码负载 | App Group `group.com.example.vaultly/autofill_payload.json` | AES-256-GCM 信封：`{version, nonce, ciphertext, tag}` | 明文仅 `{version, passwords:{id: password}}`；密钥独立于主密码 |
+| 负载密钥 | 共享 Keychain `com.example.vaultly.autofill` | 32 字节随机密钥 | `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`；仅 App 与扩展的共享 keychain-access-group 可读 |
+
+- **禁止提交系统**：密码、TOTP 密钥/验证码、恢复码、API Key、安全问答、备注等绝不进入 `ASCredentialIdentityStore`。
+- **扩展回填**：`CredentialProvider` 只读索引展示候选；用户选中后先通过 `LAContext.deviceOwnerAuthentication`（Face ID / Touch ID / 设备密码），再解密负载并回填。`provideCredentialWithoutUserInteraction` 固定返回 `userInteractionRequired`，不做静默填充。
+- **生命周期**：设置中开启需二次确认并展示元数据范围；关闭时删除共享文件与负载密钥并清空系统身份库；保险库锁定只删除加密负载（不暴露密码，保留允许的元数据）；条目变更/解锁/回到前台时重建快照；删除条目通过快照重建同步移除对应身份元数据。
+- **签名要求**：Runner 与扩展均需启用 App Groups、Keychain Sharing、AutoFill Credential Provider 能力，且扩展 Bundle ID 必须是宿主 Bundle ID 前缀（当前 `com.example.vaultly` / `com.example.vaultly.CredentialProvider`）。
+- **范围限制**：当前仅支持密码填充，不提供 Passkey / 一次性验证码填充（扩展能力声明 `ProvidesOneTimeCodes=false`）。
 
 ## 5. 云端备份与同步安全
 

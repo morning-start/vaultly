@@ -30,6 +30,7 @@
 - **TOTP 双因素认证** - 支持二维码扫描和手动添加 2FA
 - **密码生成器** - 生成高强度随机密码
 - **自动锁定** - 离开应用后自动锁定保护隐私
+- **iOS 自动填充** - Credential Provider 扩展仅向系统提交域名与用户名，密码保持加密并在设备验证后回填（需自行签名启用扩展能力）
 
 ### 同步与备份
 
@@ -67,7 +68,7 @@
 2. 使用 Xcode、Apple Configurator 或第三方签名工具，以您的 Apple 开发者证书签名
 3. 签名后安装到 iPhone / iPad
 
-> **提示**: 仓库发布的 IPA 为未签名产物，不能直接安装；需要自备 Apple 开发者签名环境。已配置 Face ID、相机、相册权限说明。
+> **提示**: 仓库发布的 IPA 为未签名产物，不能直接安装；需要自备 Apple 开发者签名环境。已配置 Face ID、相机、相册权限说明。使用 iOS 自动填充时，签名用的 Provisioning Profile 需为宿主 App 与 `CredentialProvider` 扩展启用 App Groups、Keychain Sharing、AutoFill Credential Provider 能力。
 
 ### 系统要求
 

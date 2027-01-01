@@ -38,6 +38,7 @@ lib/
 │   ├── vault/      （data / domain / presentation + widgets/entry_forms/）
 │   ├── sync/       （data / domain / presentation）
 │   ├── tools/      （服务 + presentation）
+│   ├── autofill/   （iOS 自动填充快照/同步 + 平台通道）
 │   └── settings/   （presentation + providers）
 ├── shared/widgets/               # 11 个通用组件 + widgets.dart barrel
 └── ui/theme/                     # AppTheme / AppTokens / VaultlyColors + theme.dart barrel
@@ -51,6 +52,7 @@ graph TD
     MAIN --> THEME[ui/theme]
     MAIN --> SETTINGS_P[settings/presentation<br/>settings_providers]
     MAIN --> ALP[auth/presentation<br/>auto_lock_providers]
+    MAIN --> AUTOFILL[autofill<br/>快照/同步 + MethodChannel]
 
     ROUTES --> AUTH_P[auth/presentation<br/>页面 + auth_providers]
     ROUTES --> VAULT_P[vault/presentation]

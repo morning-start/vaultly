@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/app_info.dart';
 import '../../../core/services/auto_lock_service.dart';
+import '../../../shared/widgets/app_toast.dart';
 import '../../../ui/theme/tokens.dart';
 import '../../../ui/theme/vaultly_colors.dart';
 import '../../sync/presentation/sync_providers.dart';
@@ -55,6 +58,15 @@ class SettingsPage extends ConsumerWidget {
                   subtitle: '使用指纹或面容快速解锁',
                   onTap: () => context.push('/settings/biometric'),
                 ),
+                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)
+                  _SettingRow(
+                    title: 'iOS 自动填充',
+                    subtitle: '仅提交域名与用户名；密码保持加密',
+                    trailing: Switch(
+                      value: settings.iosAutofillEnabled,
+                      onChanged: (v) => _toggleIosAutofill(context, ref, v),
+                    ),
+                  ),
                 _SettingRow(
                   title: '剪贴板自动清理',
                   value: '30 秒',
@@ -185,6 +197,53 @@ class SettingsPage extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _toggleIosAutofill(
+    BuildContext context,
+    WidgetRef ref,
+    bool enable,
+  ) async {
+    if (!enable) {
+      await ref.read(settingsProvider.notifier).setIosAutofillEnabled(false);
+      if (context.mounted) {
+        AppToast.show(context, '已关闭 iOS 自动填充并清除系统索引');
+      }
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('开启 iOS 自动填充'),
+        content: const SingleChildScrollView(
+          child: Text(
+            '开启后，Vaultly 会向系统凭据身份库提交条目的「域名」与「用户名」，'
+            '用于在登录界面显示候选账号。\n\n'
+            '密码、2FA 密钥、恢复码等秘密不会交给系统，仍只保存在 Vaultly 的加密数据中。\n\n'
+            '域名与用户名受设备锁保护，但不在 Vaultly 的密文范围内；'
+            '您可以随时在此页或系统「设置 > 密码 > 自动填充」中关闭并清空。\n\n'
+            '开启后还需在系统设置中启用「Vaultly」自动填充。',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('同意并开启'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    await ref.read(settingsProvider.notifier).setIosAutofillEnabled(true);
+    if (context.mounted) {
+      AppToast.show(context, '已开启，请在系统设置中启用 Vaultly 自动填充');
+    }
   }
 
   Future<void> _pickAutoLock(BuildContext context, WidgetRef ref, int current) {

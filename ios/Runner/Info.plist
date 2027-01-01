@@ -51,5 +51,7 @@
 	<string>Vaultly 需要使用相机扫描银行卡与 TOTP 双因素认证二维码</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Vaultly 需要访问您的相册以选择银行卡图片进行识别</string>
+	<key>VaultlyKeychainAccessGroup</key>
+	<string>$(AppIdentifierPrefix)com.example.vaultly.shared</string>
 </dict>
 </plist>

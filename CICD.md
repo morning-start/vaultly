@@ -186,7 +186,7 @@ Job: build-ios
 5. 将 `build/ios/iphoneos/Runner.app` 打包为 `Payload/` 结构的未签名 IPA
 6. 上传 `vaultly-{版本}-ios-unsigned.ipa` 产物
 
-> 说明：iOS 产物不做代码签名；发布到 Releases 的 IPA 需使用 Apple 开发者证书自行签名后安装。仓库已配置 Face ID、相机、相册的 `Info.plist` 用途说明。
+> 说明：iOS 产物不做代码签名；发布到 Releases 的 IPA 需使用 Apple 开发者证书自行签名后安装。构建包含 `CredentialProvider` 自动填充扩展 target。仓库已配置 Face ID、相机、相册的 `Info.plist` 用途说明；自签名时需为宿主 App 与扩展启用 App Groups、Keychain Sharing、AutoFill Credential Provider 能力（对应 `Runner.entitlements` 与 `CredentialProvider.entitlements`）。
 
 ### 阶段 5: GitHub Releases 发布
 
