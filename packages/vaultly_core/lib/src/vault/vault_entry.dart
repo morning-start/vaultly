@@ -33,6 +33,12 @@ class AccountCredential {
   final int? totpDigits;
   final int? totpPeriod;
   final String? totpAlgorithm;
+
+  /// 恢复码中已标记「使用过」的条目（保存去空白后的码值）。
+  ///
+  /// 仅对 [CredentialKind.recoveryCodes] 有意义；旧数据缺省为空列表。
+  final List<String> usedRecoveryCodes;
+
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -47,6 +53,7 @@ class AccountCredential {
     this.totpDigits,
     this.totpPeriod,
     this.totpAlgorithm,
+    this.usedRecoveryCodes = const [],
     required this.createdAt,
     required this.updatedAt,
   });
@@ -68,6 +75,7 @@ class AccountCredential {
     int? totpDigits,
     int? totpPeriod,
     String? totpAlgorithm,
+    List<String>? usedRecoveryCodes,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) => AccountCredential(
@@ -81,6 +89,7 @@ class AccountCredential {
     totpDigits: totpDigits ?? this.totpDigits,
     totpPeriod: totpPeriod ?? this.totpPeriod,
     totpAlgorithm: totpAlgorithm ?? this.totpAlgorithm,
+    usedRecoveryCodes: usedRecoveryCodes ?? this.usedRecoveryCodes,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -102,6 +111,11 @@ class AccountCredential {
         totpDigits: json['totpDigits'] as int?,
         totpPeriod: json['totpPeriod'] as int?,
         totpAlgorithm: json['totpAlgorithm'] as String?,
+        usedRecoveryCodes:
+            (json['usedRecoveryCodes'] as List<dynamic>?)
+                ?.map((e) => e as String)
+                .toList() ??
+            const [],
         createdAt: DateTime.parse(json['createdAt'] as String),
         updatedAt: DateTime.parse(json['updatedAt'] as String),
       );
@@ -117,6 +131,7 @@ class AccountCredential {
     'totpDigits': totpDigits,
     'totpPeriod': totpPeriod,
     'totpAlgorithm': totpAlgorithm,
+    if (usedRecoveryCodes.isNotEmpty) 'usedRecoveryCodes': usedRecoveryCodes,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
   };
@@ -135,6 +150,7 @@ class AccountCredential {
           other.totpDigits == totpDigits &&
           other.totpPeriod == totpPeriod &&
           other.totpAlgorithm == totpAlgorithm &&
+          _sameStringList(other.usedRecoveryCodes, usedRecoveryCodes) &&
           other.createdAt == createdAt &&
           other.updatedAt == updatedAt;
 
@@ -150,9 +166,19 @@ class AccountCredential {
     totpDigits,
     totpPeriod,
     totpAlgorithm,
+    Object.hashAll(usedRecoveryCodes),
     createdAt,
     updatedAt,
   );
+}
+
+bool _sameStringList(List<String> a, List<String> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// 自定义字段数据结构（不可变）。
@@ -316,10 +342,7 @@ List<AccountCredential> _liftLegacyCredentials(
   return result;
 }
 
-bool _sameCredentials(
-  List<AccountCredential> a,
-  List<AccountCredential> b,
-) {
+bool _sameCredentials(List<AccountCredential> a, List<AccountCredential> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
     if (a[i] != b[i]) return false;
@@ -554,6 +577,19 @@ class LoginEntry extends VaultEntry {
   );
 }
 
+extension AccountCredentialRecoveryCodes on AccountCredential {
+  /// 恢复码逐行拆出的有效码值（去首尾空白、忽略空行）。
+  List<String> get recoveryCodeLines => kind != CredentialKind.recoveryCodes
+      ? const []
+      : secret
+            .split(RegExp(r'\r?\n'))
+            .map((line) => line.trim())
+            .where((line) => line.isNotEmpty)
+            .toList();
+
+  bool isRecoveryCodeUsed(String code) => usedRecoveryCodes.contains(code);
+}
+
 extension LoginEntryCredentials on LoginEntry {
   /// 活跃（未归档）密码，主密码排第一。
   List<AccountCredential> get activePasswords {
@@ -562,10 +598,7 @@ extension LoginEntryCredentials on LoginEntry {
         .toList();
     final primary = active.where((c) => c.isPrimary).toList();
     if (primary.isEmpty) return active;
-    return [
-      primary.first,
-      ...active.where((c) => c.id != primary.first.id),
-    ];
+    return [primary.first, ...active.where((c) => c.id != primary.first.id)];
   }
 
   AccountCredential? get primaryPassword {
@@ -627,8 +660,7 @@ extension LoginEntryCredentials on LoginEntry {
 void normalizeCredentialPrimaries(List<AccountCredential> credentials) {
   for (var i = 0; i < credentials.length; i++) {
     final c = credentials[i];
-    if (c.kind != CredentialKind.password &&
-        c.kind != CredentialKind.totp) {
+    if (c.kind != CredentialKind.password && c.kind != CredentialKind.totp) {
       if (c.isPrimary) {
         credentials[i] = c.copyWith(isPrimary: false);
       }

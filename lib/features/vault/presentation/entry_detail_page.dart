@@ -491,13 +491,8 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
             childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             title: Text(g.label, style: Theme.of(context).textTheme.bodyMedium),
             children: [
-              SelectableText(
-                g.secret,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontFamily: AppTokens.monoFamily,
-                  height: 1.6,
-                ),
-              ),
+              for (final code in g.recoveryCodeLines)
+                _buildRecoveryCodeRow(entry, g, code),
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
@@ -518,6 +513,70 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
           ),
       ]),
     ];
+  }
+
+  Widget _buildRecoveryCodeRow(
+    LoginEntry entry,
+    AccountCredential group,
+    String code,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final used = group.isRecoveryCodeUsed(code);
+    return Row(
+      children: [
+        Checkbox(
+          key: ValueKey('recovery-checkbox-${group.id}-$code'),
+          value: used,
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          onChanged: (value) =>
+              _toggleRecoveryCodeUsed(entry, group, code, value ?? false),
+        ),
+        const SizedBox(width: AppTokens.spaceS),
+        Expanded(
+          child: SelectableText(
+            code,
+            key: ValueKey('recovery-code-${group.id}-$code'),
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              fontFamily: AppTokens.monoFamily,
+              height: 1.6,
+              color: used ? colorScheme.textMuted : colorScheme.onSurface,
+              decoration: used ? TextDecoration.lineThrough : null,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _toggleRecoveryCodeUsed(
+    LoginEntry entry,
+    AccountCredential group,
+    String code,
+    bool used,
+  ) async {
+    final nextUsed = [...group.usedRecoveryCodes];
+    if (used) {
+      if (!nextUsed.contains(code)) nextUsed.add(code);
+    } else {
+      nextUsed.removeWhere((c) => c == code);
+    }
+    final updatedGroup = group.copyWith(usedRecoveryCodes: nextUsed);
+    final updatedEntry = entry.copyWith(
+      credentials: [
+        for (final c in entry.credentials)
+          if (c.id == group.id) updatedGroup else c,
+      ],
+    );
+    final ok = await ref
+        .read(vaultNotifierProvider.notifier)
+        .updateEntry(updatedEntry);
+    if (!ok && mounted) {
+      AppToast.show(
+        context,
+        ref.read(vaultNotifierProvider).error ?? '保存失败，请重试',
+      );
+    }
   }
 
   List<Widget> _buildOtherCredentialsSection(VaultEntry entry) {

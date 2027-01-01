@@ -16,6 +16,7 @@ void main() {
     int? totpDigits,
     int? totpPeriod,
     String? totpAlgorithm,
+    List<String> usedRecoveryCodes = const [],
   }) => AccountCredential(
     id: id,
     kind: kind,
@@ -26,6 +27,7 @@ void main() {
     totpDigits: totpDigits,
     totpPeriod: totpPeriod,
     totpAlgorithm: totpAlgorithm,
+    usedRecoveryCodes: usedRecoveryCodes,
     createdAt: t0,
     updatedAt: t0,
   );
@@ -64,6 +66,31 @@ void main() {
       expect(c.effectiveTotpDigits, 6);
       expect(c.effectiveTotpPeriod, 30);
       expect(c.effectiveTotpAlgorithm, 'sha1');
+    });
+
+    test('恢复码已使用标记往返保留，缺省不写字段', () {
+      final c = credential(
+        id: 'r1',
+        kind: CredentialKind.recoveryCodes,
+        label: '恢复码',
+        secret: 'AAAA-BBBB\nCCCC-DDDD',
+        isPrimary: false,
+        usedRecoveryCodes: ['AAAA-BBBB'],
+      );
+
+      final restored = AccountCredential.fromJson(c.toJson());
+
+      expect(restored, c);
+      expect(restored.usedRecoveryCodes, ['AAAA-BBBB']);
+      expect(restored.recoveryCodeLines, ['AAAA-BBBB', 'CCCC-DDDD']);
+      expect(restored.isRecoveryCodeUsed('CCCC-DDDD'), isFalse);
+
+      final plain = credential(
+        kind: CredentialKind.recoveryCodes,
+        isPrimary: false,
+      );
+      expect(plain.toJson().containsKey('usedRecoveryCodes'), isFalse);
+      expect(plain.usedRecoveryCodes, isEmpty);
     });
   });
 

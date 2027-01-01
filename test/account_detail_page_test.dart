@@ -6,6 +6,7 @@ import 'package:vaultly/features/vault/data/vault_service.dart';
 import 'package:vaultly/features/vault/presentation/entry_detail_page.dart';
 import 'package:vaultly/features/vault/presentation/vault_providers.dart';
 import 'package:vaultly/ui/theme/app_theme.dart';
+import 'package:vaultly/ui/theme/vaultly_colors.dart';
 import 'package:vaultly_core/vaultly_core.dart';
 
 import 'helpers/mock_secure_storage.dart';
@@ -125,8 +126,43 @@ void main() {
     expect(find.text('历史密码（1）'), findsOneWidget);
 
     await tester.tap(find.text('GitHub 恢复码'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('AAAA-BBBB'), findsOneWidget);
+
+    final checkbox = find.byKey(
+      const ValueKey('recovery-checkbox-r1-AAAA-BBBB'),
+    );
+    await tester.ensureVisible(checkbox);
+    await tester.pump();
+    await tester.tap(checkbox);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.widget<Checkbox>(checkbox).value, isTrue);
+    final updated =
+        container.read(vaultEntryByIdProvider('acc-1')) as LoginEntry;
+    final group = updated.credentials.firstWhere((c) => c.id == 'r1');
+    expect(group.usedRecoveryCodes, ['AAAA-BBBB']);
+
+    final codeText = tester.widget<SelectableText>(
+      find.byKey(const ValueKey('recovery-code-r1-AAAA-BBBB')),
+    );
+    final colorScheme = Theme.of(
+      tester.element(find.byType(EntryDetailPage)),
+    ).colorScheme;
+    expect(codeText.style?.decoration, TextDecoration.lineThrough);
+    expect(codeText.style?.color, colorScheme.textMuted);
+
+    await tester.tap(checkbox);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final unchecked =
+        container.read(vaultEntryByIdProvider('acc-1')) as LoginEntry;
+    expect(
+      unchecked.credentials.firstWhere((c) => c.id == 'r1').usedRecoveryCodes,
+      isEmpty,
+    );
+    expect(tester.widget<Checkbox>(checkbox).value, isFalse);
 
     await tester.pumpWidget(const SizedBox());
   });

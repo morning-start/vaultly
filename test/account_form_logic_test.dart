@@ -14,6 +14,7 @@ void main() {
     String secret = '',
     bool isPrimary = false,
     DateTime? archivedAt,
+    List<String> usedRecoveryCodes = const [],
   }) => AccountCredential(
     id: id,
     kind: kind,
@@ -21,6 +22,7 @@ void main() {
     secret: secret,
     isPrimary: isPrimary,
     archivedAt: archivedAt,
+    usedRecoveryCodes: usedRecoveryCodes,
     createdAt: t0,
     updatedAt: t0,
   );
@@ -139,6 +141,36 @@ void main() {
 
     expect(merged.single.id, 'p1');
     expect(merged.single.secret, 'same');
+  });
+
+  test('保存时保留仍存在的恢复码已使用标记', () {
+    final original = LoginEntry(
+      id: 'a',
+      title: 'Demo',
+      createdAt: t0,
+      updatedAt: t0,
+      credentials: [
+        cred(
+          'r1',
+          CredentialKind.recoveryCodes,
+          label: '恢复码',
+          secret: 'AAAA-BBBB\nCCCC-DDDD',
+          usedRecoveryCodes: ['AAAA-BBBB', 'GONE-CODE'],
+        ),
+      ],
+    );
+    final draft = CredentialDraft.fromCredential(original.credentials.single);
+    addTearDown(draft.dispose);
+
+    final merged = mergeLoginCredentials(
+      original: original,
+      currentPassword: '',
+      drafts: [draft],
+      now: t0.add(const Duration(hours: 1)),
+      idGenerator: () => 'unused',
+    );
+
+    expect(merged.single.usedRecoveryCodes, ['AAAA-BBBB']);
   });
 
   test('多 TOTP 草稿保存后只有第一条是主验证器', () {

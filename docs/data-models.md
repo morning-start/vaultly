@@ -61,7 +61,7 @@ classDiagram
     VaultEntry o-- VaultTombstoneOps : markEntryDeleted / clearEntryDeletion
     class LoginEntry { +String? username +String? email +String? url +String? notes +List~AccountCredential~ credentials }
     LoginEntry *-- AccountCredential
-    class AccountCredential { <<immutable>> +String id +CredentialKind kind +String label +String secret +bool isPrimary +DateTime? archivedAt +String? note +int? totpDigits +int? totpPeriod +String? totpAlgorithm +DateTime createdAt +DateTime updatedAt }
+    class AccountCredential { <<immutable>> +String id +CredentialKind kind +String label +String secret +bool isPrimary +DateTime? archivedAt +String? note +int? totpDigits +int? totpPeriod +String? totpAlgorithm +List~String~ usedRecoveryCodes +DateTime createdAt +DateTime updatedAt }
     class BankCardEntry { +String? cardNumber +String? cardHolderName +int? expiryMonth +int? expiryYear +String? cvv +String? bankName +CardType? cardType }
     class SecureNoteEntry { +String? content +bool isMarkdown }
     class IdentityEntry { +String? firstName +String? lastName +String? middleName +DateTime? birthDate +String? idNumber +String? address +String? phone +String? email }
@@ -125,6 +125,7 @@ class VaultEntry {
 
 `AccountCredential`（不可变）：`id` / `kind` / `label` / `secret` / `isPrimary` /
 `archivedAt` / `note` / `totpDigits` / `totpPeriod` / `totpAlgorithm` /
+`usedRecoveryCodes`（恢复码中已勾选「使用过」的码值，缺省为空且不写盘）/
 `createdAt` / `updatedAt`；`archivedAt != null` 表示历史密码。旧 `password` /
 `totpSecret` 不再作为 `LoginEntry` 字段暴露：`LoginEntry.fromJson` 在
 `credentials` 为空时通过 `_liftLegacyCredentials` 把旧标量抬升为「当前密码」/

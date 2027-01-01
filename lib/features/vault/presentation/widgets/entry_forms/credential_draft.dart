@@ -16,6 +16,7 @@ class CredentialDraft {
     this.totpDigits,
     this.totpPeriod,
     this.totpAlgorithm,
+    this.usedRecoveryCodes = const [],
     this.createdAt,
   }) : id = id ?? '${DateTime.now().microsecondsSinceEpoch}-${_seq++}',
        labelController = TextEditingController(text: label),
@@ -32,6 +33,7 @@ class CredentialDraft {
   final int? totpDigits;
   final int? totpPeriod;
   final String? totpAlgorithm;
+  final List<String> usedRecoveryCodes;
   final DateTime? createdAt;
 
   factory CredentialDraft.fromCredential(AccountCredential c) =>
@@ -46,23 +48,35 @@ class CredentialDraft {
         totpDigits: c.totpDigits,
         totpPeriod: c.totpPeriod,
         totpAlgorithm: c.totpAlgorithm,
+        usedRecoveryCodes: c.usedRecoveryCodes,
         createdAt: c.createdAt,
       );
 
   AccountCredential toCredential({required DateTime now}) {
     final label = labelController.text.trim();
     final note = noteController.text.trim();
+    final secret = secretController.text;
+    final keptUsedCodes = kind != CredentialKind.recoveryCodes
+        ? const <String>[]
+        : usedRecoveryCodes.where((code) {
+            final lines = secret
+                .split(RegExp(r'\r?\n'))
+                .map((line) => line.trim())
+                .where((line) => line.isNotEmpty);
+            return lines.contains(code);
+          }).toList();
     return AccountCredential(
       id: id,
       kind: kind,
       label: label.isEmpty ? defaultCredentialLabel(kind) : label,
-      secret: secretController.text,
+      secret: secret,
       isPrimary: isPrimary,
       archivedAt: archivedAt,
       note: note.isEmpty ? null : note,
       totpDigits: totpDigits,
       totpPeriod: totpPeriod,
       totpAlgorithm: totpAlgorithm,
+      usedRecoveryCodes: keptUsedCodes,
       createdAt: createdAt ?? now,
       updatedAt: now,
     );
