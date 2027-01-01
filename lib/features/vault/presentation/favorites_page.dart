@@ -31,7 +31,8 @@ class FavoritesPage extends ConsumerWidget {
 
     Future<void> copyPrimaryField(VaultEntry entry) async {
       final value = switch (entry) {
-        LoginEntry l when (l.password ?? '').isNotEmpty => l.password,
+        LoginEntry l when (l.primaryPassword?.secret ?? '').isNotEmpty =>
+          l.primaryPassword!.secret,
         BankCardEntry b when (b.cardNumber ?? '').isNotEmpty =>
           b.cardNumber?.replaceAll(' ', ''),
         _ => null,

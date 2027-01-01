@@ -18,8 +18,9 @@ class VaultService {
   /// 本地存储格式版本
   ///
   /// v1 → v2：条目增加 `deletedAt` 墓碑字段（ADR-006 R3）。
+  /// v2 → v3：登录条目改为内嵌 `credentials` 附庸列表。
   /// 读取时高于本值一律拒绝（见 [VaultException.schemaVersionUnsupported]）。
-  static const int currentSchemaVersion = 2;
+  static const int currentSchemaVersion = 3;
 
   static VaultService? _instance;
 

@@ -138,7 +138,7 @@ DEK 不存在（旧版本升级）时走迁移路径：先用 masterSecret 解�
 | 写前回读校验 | 写入后回读比对，防止静默损坏 |
 | 写前备份 | 主数据写入前，旧数据先存 `vault_data.prev` |
 | 损坏自动回退 | `vault_data` 读不出来时回退 `vault_data.prev` 并提示 |
-| 版本闸门 | `schemaVersion: 2`；高于认知值拒绝读取**和写回**（不回退写 prev） |
+| 版本闸门 | `schemaVersion: 3`；高于认知值拒绝读取**和写回**（不回退写 prev） |
 
 存储键：`vault_data` / `vault_data.prev`（保险库密文 JSON）、`vault_dek_wrapped`（包装的 DEK）。
 实现见 [vault_service.dart](../lib/features/vault/data/vault_service.dart)。
@@ -147,6 +147,11 @@ DEK 不存在（旧版本升级）时走迁移路径：先用 masterSecret 解�
 
 - **字段级加密**：每类条目有独立加密策略（login / bankCard / secureNote / identity，
   packages/vaultly_core/lib/src/vault/encryption/），非敏感字段（标题等）保持可搜索
+- **账号凭据整段加密**：登录条目的 `credentials` 附庸列表（多密码/历史、多 TOTP、
+  恢复码、API Key/安全问答等）序列化为 JSON 字符串后，经 AES-256-GCM 加密为
+  `credentialsEncrypted` 落盘；明文 `credentials` 字段被移除，不与密文并存。
+  v2 旧数据的 `passwordEncrypted` / `totpSecretEncrypted` 仅在读取时解密并抬升为
+  附庸，下次保存不再写出
 - **墓碑**：删除即打 `deletedAt` 标记，30 天保留，可恢复；彻底删除才抹除
 - **解密失败即停**：条目解密失败不保留可疑内存态，避免坏数据覆盖磁盘
 - **clear 旗标**：copyWith 提供 clearPassword/clearTotpSecret 等，确保敏感字段能真正置空
@@ -165,10 +170,10 @@ DEK 不存在（旧版本升级）时走迁移路径：先用 masterSecret 解�
 
 ### 5.2 备份负载与版本闸门
 
-- 负载 v2：`{schemaVersion: 2, exportTime, vault: {entries}}`（含墓碑）
-- 读取时版本高于认知值 → `BackupVersionException`，**不解析不写回**（fail-closed）
+- 负载 v3：`{schemaVersion: 3, exportTime, vault: {entries}}`（含墓碑；外层结构沿用 v2，登录条目为 `credentials` 附庸）
+- 读取时版本高于认知值（当前支持到 3）→ `BackupVersionException`，**不解析不写回**（fail-closed）
 - 单条解不开的条目计数并告知用户，不静默跳过
-- 升级后不可降级回 v4.0.1 及更早版本（低版本读不懂墓碑）
+- 升级后不可降级回旧版本（v1 读不懂墓碑，v2 读不懂 `credentials` 附庸结构，均由版本闸门 fail-closed 拦下）
 
 ### 5.3 云备份过期检测
 

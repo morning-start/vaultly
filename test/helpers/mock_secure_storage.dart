@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
+import 'package:vaultly_core/vaultly_core.dart';
 
 /// 基于内存 Map 的 FlutterSecureStorage 平台 mock。
 ///
@@ -67,4 +68,48 @@ Map<String, dynamic> persistedVaultJson(MockSecureStorage storage) {
   final raw = storage.store['vault_data'];
   if (raw == null) throw StateError('vault_data 未持久化');
   return jsonDecode(raw) as Map<String, dynamic>;
+}
+
+/// 构造一条带主密码附庸的登录条目（测试用）。
+LoginEntry testLoginEntry({
+  required String id,
+  String title = '登录条目',
+  String? username,
+  String password = 'P@ss!',
+  String? totpSecret,
+  DateTime? createdAt,
+  DateTime? updatedAt,
+  List<AccountCredential> extraCredentials = const [],
+}) {
+  final c = createdAt ?? DateTime(2026, 1, 1);
+  final u = updatedAt ?? c;
+  return LoginEntry(
+    id: id,
+    title: title,
+    createdAt: c,
+    updatedAt: u,
+    username: username,
+    credentials: [
+      AccountCredential(
+        id: '$id-password',
+        kind: CredentialKind.password,
+        label: '当前密码',
+        secret: password,
+        isPrimary: true,
+        createdAt: c,
+        updatedAt: u,
+      ),
+      if (totpSecret != null && totpSecret.isNotEmpty)
+        AccountCredential(
+          id: '$id-totp',
+          kind: CredentialKind.totp,
+          label: '主验证器',
+          secret: totpSecret,
+          isPrimary: true,
+          createdAt: c,
+          updatedAt: u,
+        ),
+      ...extraCredentials,
+    ],
+  );
 }

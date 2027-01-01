@@ -24,14 +24,8 @@ void main() {
     VaultService.reset();
   });
 
-  VaultEntry login({String id = 'login-1', DateTime? updatedAt}) => LoginEntry(
-    id: id,
-    title: '登录条目',
-    createdAt: DateTime(2026, 1, 1),
-    updatedAt: updatedAt ?? DateTime(2026, 1, 1),
-    username: 'alice',
-    password: 'P@ss!',
-  );
+  VaultEntry login({String id = 'login-1', DateTime? updatedAt}) =>
+      testLoginEntry(id: id, updatedAt: updatedAt);
 
   VaultService freshService() =>
       VaultService(secureStorage: const FlutterSecureStorage());
@@ -200,6 +194,42 @@ void main() {
       reloaded.setEncryptionKey(testKey());
       await reloaded.loadVault();
       expect(reloaded.entries, hasLength(1));
+    });
+
+    test('读取本地 v2 旧负载：password 密文抬升为附庸，保存后写 v3 且不留旧标量', () async {
+      final key = testKey();
+      final encryptedPassword = CryptoService.encrypt('P@ss!', key).toJson();
+      storage.store['vault_data'] = jsonEncode({
+        'schemaVersion': 2,
+        'entries': [
+          {
+            'id': 'legacy-1',
+            'title': '旧登录',
+            'createdAt': '2026-01-01T00:00:00.000',
+            'updatedAt': '2026-01-01T00:00:00.000',
+            'type': 'login',
+            'username': 'alice',
+            'passwordEncrypted': encryptedPassword,
+          },
+        ],
+        'updatedAt': '2026-01-01T00:00:00.000',
+      });
+
+      final service = freshService();
+      service.setEncryptionKey(key);
+      await service.loadVault();
+
+      final loaded = (await service.getEntry('legacy-1')) as LoginEntry;
+      expect(loaded.primaryPassword?.secret, 'P@ss!');
+
+      await service.saveVault();
+      final json = persistedVaultJson(storage);
+      expect(json['schemaVersion'], 3);
+      final persisted = (json['entries'] as List).single as Map<String, dynamic>;
+      expect(persisted.containsKey('password'), isFalse);
+      expect(persisted.containsKey('passwordEncrypted'), isFalse);
+      expect(persisted.containsKey('credentials'), isFalse);
+      expect(persisted.containsKey('credentialsEncrypted'), isTrue);
     });
 
     test('schemaVersion 高于自身时拒绝读取，并且不回退到写前备份', () async {

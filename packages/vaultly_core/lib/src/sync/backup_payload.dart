@@ -61,7 +61,9 @@ class BackupContents {
 /// 并回退到顶层的 `entries` 键。
 class BackupPayload {
   /// 当前写入的格式版本
-  static const int currentSchema = 2;
+  ///
+  /// v1 → v2：墓碑进合并；v2 → v3：登录条目改为 `credentials` 附庸列表。
+  static const int currentSchema = 3;
 
   /// v1 的顶层条目键
   static const String legacyEntriesKey = 'entries';

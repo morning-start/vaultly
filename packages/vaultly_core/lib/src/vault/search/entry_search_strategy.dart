@@ -41,6 +41,7 @@ class LoginEntrySearchStrategy implements EntrySearchStrategy {
       loginEntry.email,
       loginEntry.url,
       loginEntry.notes,
+      ...loginEntry.credentials.map((c) => c.label),
     ].any((field) => field?.toLowerCase().contains(query) ?? false);
   }
 }

@@ -50,14 +50,8 @@ void main() {
 
   tearDown(VaultService.reset);
 
-  VaultEntry login(String id) => LoginEntry(
-    id: id,
-    title: '条目 $id',
-    createdAt: DateTime(2026, 1, 1),
-    updatedAt: DateTime(2026, 1, 1),
-    username: 'u-$id',
-    password: 'p-$id',
-  );
+  VaultEntry login(String id) =>
+      testLoginEntry(id: id, title: '条目 $id', username: 'u-$id', password: 'p-$id');
 
   /// 造一个「旧安装 + 迁移被打断」的存储区
   Future<Uint8List> seedHalfMigrated() async {

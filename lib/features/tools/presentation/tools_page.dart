@@ -116,13 +116,15 @@ class ToolsPage extends ConsumerWidget {
 
   /// 统计弱密码 / 重复密码 / 90 天未更新，并给出问题条目摘要
   _PasswordHealth _analyze(List<VaultEntry> entries) {
-    final logins = entries
-        .whereType<LoginEntry>()
-        .where((e) => (e.password ?? '').isNotEmpty)
-        .toList();
-    final byPassword = <String, List<LoginEntry>>{};
-    for (final entry in logins) {
-      byPassword.putIfAbsent(entry.password!, () => []).add(entry);
+    final items = <(LoginEntry, AccountCredential)>[];
+    for (final entry in entries.whereType<LoginEntry>()) {
+      for (final password in entry.activePasswords) {
+        if (password.secret.isNotEmpty) items.add((entry, password));
+      }
+    }
+    final byPassword = <String, List<(LoginEntry, AccountCredential)>>{};
+    for (final item in items) {
+      byPassword.putIfAbsent(item.$2.secret, () => []).add(item);
     }
 
     final now = DateTime.now();
@@ -131,8 +133,10 @@ class ToolsPage extends ConsumerWidget {
     var stale = 0;
     final issues = <(VaultEntry, String)>[];
 
-    for (final entry in logins) {
-      final password = entry.password!;
+    for (final item in items) {
+      final entry = item.$1;
+      final credential = item.$2;
+      final password = credential.secret;
       final group = byPassword[password]!;
       final days = now.difference(entry.updatedAt).inDays;
       final isWeak = PasswordGenerator.calculateStrength(password) < 40;
@@ -149,10 +153,10 @@ class ToolsPage extends ConsumerWidget {
         issues.add((entry, isStale ? '弱密码 · $days 天未更新' : '弱密码'));
       } else if (isDuplicate) {
         final other = group.firstWhere(
-          (e) => e.id != entry.id,
-          orElse: () => entry,
+          (other) => other.$1.id != entry.id || other.$2.id != credential.id,
+          orElse: () => item,
         );
-        issues.add((entry, '与「${other.title}」密码重复'));
+        issues.add((entry, '与「${other.$1.title}」密码重复'));
       } else if (isStale) {
         issues.add((entry, '$days 天未更新'));
       }

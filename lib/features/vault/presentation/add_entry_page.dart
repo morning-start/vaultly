@@ -11,6 +11,7 @@ import '../../../shared/widgets/app_toast.dart';
 import 'widgets/type_picker.dart';
 import '../../../ui/theme/tokens.dart';
 import '../../../ui/theme/vaultly_colors.dart';
+import 'widgets/entry_forms/credential_draft.dart';
 import 'widgets/entry_forms/entry_form_controllers.dart';
 import 'widgets/entry_forms/login_form_section.dart';
 import 'widgets/entry_forms/bank_card_form_section.dart';
@@ -56,6 +57,7 @@ class _AddEntryPageState extends ConsumerState<AddEntryPage> {
 
   int _passwordStrength = 0;
   bool _isSaving = false;
+  int _credentialSeq = 0;
 
   @override
   void initState() {
@@ -74,10 +76,23 @@ class _AddEntryPageState extends ConsumerState<AddEntryPage> {
     }
   }
 
-  /// 把扫码结果写进 TOTP 密钥与标题
+  /// 把扫码结果写进 TOTP 草稿与标题
   void _applyScannedTotp(TOTPConfig config) {
-    _c.totpSecret.text = config.secret;
-    final label = config.issuer.isNotEmpty ? config.issuer : config.accountName;
+    final hasTotp = _c.credentials.any((d) => d.kind == CredentialKind.totp);
+    final label = config.issuer.isNotEmpty
+        ? config.issuer
+        : (config.accountName.isNotEmpty ? config.accountName : '主验证器');
+    _c.credentials.add(
+      CredentialDraft(
+        kind: CredentialKind.totp,
+        label: hasTotp ? '备用验证器' : label,
+        secret: config.secret,
+        isPrimary: !hasTotp,
+        totpDigits: config.digits,
+        totpPeriod: config.period,
+        totpAlgorithm: config.algorithm.name,
+      ),
+    );
     if (_c.title.text.isEmpty && label.isNotEmpty) {
       _c.title.text = label;
     }
@@ -165,6 +180,17 @@ class _AddEntryPageState extends ConsumerState<AddEntryPage> {
 
     switch (_selectedType) {
       case EntryType.login:
+        final originalLogin = _originalEntry is LoginEntry
+            ? _originalEntry! as LoginEntry
+            : null;
+        final credentials = mergeLoginCredentials(
+          original: originalLogin,
+          currentPassword: _c.password.text,
+          drafts: _c.credentials,
+          now: now,
+          idGenerator: () =>
+              '${DateTime.now().microsecondsSinceEpoch}-${_credentialSeq++}',
+        );
         entry = LoginEntry(
           id: id,
           title: _c.title.text,
@@ -173,10 +199,9 @@ class _AddEntryPageState extends ConsumerState<AddEntryPage> {
           tags: tags,
           username: _c.username.text.isNotEmpty ? _c.username.text : null,
           email: _c.email.text.isNotEmpty ? _c.email.text : null,
-          password: _c.password.text.isNotEmpty ? _c.password.text : null,
           url: _c.url.text.isNotEmpty ? _c.url.text : null,
           notes: _c.notes.text.isNotEmpty ? _c.notes.text : null,
-          totpSecret: _c.totpSecret.text.isNotEmpty ? _c.totpSecret.text : null,
+          credentials: credentials,
         );
         break;
       case EntryType.bankCard:
@@ -407,7 +432,7 @@ class _AddEntryPageState extends ConsumerState<AddEntryPage> {
 
   /// 当前类型的分区标题
   String get _typeSectionTitle => switch (_selectedType) {
-    EntryType.login => '登录凭证',
+    EntryType.login => '账号',
     EntryType.bankCard => '银行卡信息',
     EntryType.secureNote => '笔记内容',
     EntryType.identity => '身份信息',
@@ -423,6 +448,7 @@ class _AddEntryPageState extends ConsumerState<AddEntryPage> {
             passwordStrength: _passwordStrength,
             onPasswordChanged: () {},
             onScanTotp: _scanTotpQrCode,
+            onChanged: () => setState(() {}),
           ),
         ];
       case EntryType.bankCard:

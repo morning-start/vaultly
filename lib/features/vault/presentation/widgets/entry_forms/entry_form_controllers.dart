@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:vaultly_core/vaultly_core.dart';
 
+import 'credential_draft.dart';
+
 /// 银行卡表单局部状态（有效期与卡类型）。
 class BankCardFormState {
   int? expiryMonth;
@@ -13,7 +15,6 @@ class BankCardFormState {
     this.cardType = CardType.other,
   });
 
-  /// 从已有条目恢复。
   factory BankCardFormState.of(BankCardEntry? entry) => BankCardFormState(
     expiryMonth: entry?.expiryMonth,
     expiryYear: entry?.expiryYear,
@@ -33,20 +34,20 @@ class IdentityFormState {
 
 /// 添加/编辑条目页的表单控制器集合。
 ///
-/// 集中持有全部 TextEditingController，由 AddEntryPage 统一创建与销毁；
-/// 各类型 FormSection 只负责渲染与校验，不管理生命周期。
+/// 登录类条目：`password` 是当前主密码，`credentials` 是其他附庸草稿
+/// （含历史密码、TOTP、恢复码、其他凭据）。
 class EntryFormControllers {
   // 通用
   final title = TextEditingController();
   final tags = TextEditingController();
 
-  // 登录凭证
+  // 登录账号
   final username = TextEditingController();
   final email = TextEditingController();
   final password = TextEditingController();
   final url = TextEditingController();
   final notes = TextEditingController();
-  final totpSecret = TextEditingController();
+  final List<CredentialDraft> credentials = [];
 
   // 银行卡
   final cardNumber = TextEditingController();
@@ -73,10 +74,20 @@ class EntryFormControllers {
     if (entry is LoginEntry) {
       username.text = entry.username ?? '';
       email.text = entry.email ?? '';
-      password.text = entry.password ?? '';
       url.text = entry.url ?? '';
       notes.text = entry.notes ?? '';
-      totpSecret.text = entry.totpSecret ?? '';
+      final primary = entry.primaryPassword;
+      password.text = primary?.secret ?? '';
+      for (final draft in credentials) {
+        draft.dispose();
+      }
+      credentials
+        ..clear()
+        ..addAll(
+          entry.credentials
+              .where((c) => c.id != primary?.id)
+              .map(CredentialDraft.fromCredential),
+        );
     } else if (entry is BankCardEntry) {
       cardNumber.text = entry.cardNumber ?? '';
       cardHolder.text = entry.cardHolderName ?? '';
@@ -104,7 +115,6 @@ class EntryFormControllers {
       password,
       url,
       notes,
-      totpSecret,
       cardNumber,
       cardHolder,
       cvv,
@@ -118,6 +128,9 @@ class EntryFormControllers {
       address,
     ]) {
       c.dispose();
+    }
+    for (final draft in credentials) {
+      draft.dispose();
     }
   }
 }

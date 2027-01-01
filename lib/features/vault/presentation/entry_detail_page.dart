@@ -34,15 +34,14 @@ class EntryDetailPage extends ConsumerStatefulWidget {
 }
 
 class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
-  String? _totpCode;
-  int? _totpRemainingSeconds;
+  Map<String, _TotpDisplay> _totpDisplays = const {};
   Timer? _totpTimer;
 
   @override
   void initState() {
     super.initState();
     final entry = ref.read(vaultEntryByIdProvider(widget.entryId));
-    if (entry is LoginEntry && (entry.totpSecret ?? '').isNotEmpty) {
+    if (entry is LoginEntry && entry.totpCredentials.isNotEmpty) {
       _startTotpTimer();
     }
   }
@@ -62,17 +61,25 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
 
   void _updateTotp() {
     final entry = ref.read(vaultEntryByIdProvider(widget.entryId));
-    if (entry is LoginEntry && (entry.totpSecret ?? '').isNotEmpty) {
-      final totpService = TOTPService();
-      final code = totpService.generateTOTP(entry.totpSecret!);
-      final remaining = totpService.getRemainingSeconds();
-
-      if (mounted) {
-        setState(() {
-          _totpCode = code;
-          _totpRemainingSeconds = remaining;
-        });
-      }
+    if (entry is! LoginEntry) return;
+    final service = TOTPService();
+    final next = <String, _TotpDisplay>{};
+    for (final c in entry.totpCredentials) {
+      if (c.secret.isEmpty) continue;
+      next[c.id] = _TotpDisplay(
+        code: service.generateTOTP(
+          c.secret,
+          digits: c.effectiveTotpDigits,
+          period: c.effectiveTotpPeriod,
+          algorithm: totpAlgorithmFromName(c.effectiveTotpAlgorithm),
+        ),
+        remainingSeconds: service.getRemainingSeconds(
+          period: c.effectiveTotpPeriod,
+        ),
+      );
+    }
+    if (mounted) {
+      setState(() => _totpDisplays = next);
     }
   }
 
@@ -173,9 +180,11 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildHero(entry),
-                    if (_totpCode != null && _totpRemainingSeconds != null)
-                      _buildTotpCard(_totpCode!, _totpRemainingSeconds!),
                     ..._buildCredentialSection(entry),
+                    ..._buildTotpSection(entry),
+                    ..._buildRecoveryCodesSection(entry),
+                    ..._buildOtherCredentialsSection(entry),
+                    ..._buildArchivedPasswordsSection(entry),
                     ..._buildOrganizeSection(entry),
                     ..._buildNoteSection(entry),
                     _buildFooter(entry),
@@ -338,9 +347,14 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
 
   // ==================== TOTP 主卡片 ====================
 
-  Widget _buildTotpCard(String code, int remainingSeconds) {
+  Widget _buildTotpCard({
+    required String label,
+    required String code,
+    required int remainingSeconds,
+    required int period,
+  }) {
     final colorScheme = Theme.of(context).colorScheme;
-    final progress = remainingSeconds / 30;
+    final progress = remainingSeconds / period;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -394,7 +408,7 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '两步验证码 · 每 30 秒刷新',
+                  '$label · 每 $period 秒刷新',
                   style: Theme.of(
                     context,
                   ).textTheme.bodySmall?.copyWith(color: colorScheme.textMuted),
@@ -440,6 +454,118 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
 
   // ==================== 凭证 ====================
 
+  List<Widget> _buildTotpSection(VaultEntry entry) {
+    if (entry is! LoginEntry || entry.totpCredentials.isEmpty) return const [];
+    final cards = <Widget>[];
+    for (final c in entry.totpCredentials) {
+      final display = _totpDisplays[c.id];
+      if (display == null || c.secret.isEmpty) continue;
+      cards.add(
+        _buildTotpCard(
+          label: c.label,
+          code: display.code,
+          remainingSeconds: display.remainingSeconds,
+          period: c.effectiveTotpPeriod,
+        ),
+      );
+    }
+    if (cards.isEmpty) return const [];
+    return [_sectionLabel('两步验证'), ...cards];
+  }
+
+  List<Widget> _buildRecoveryCodesSection(VaultEntry entry) {
+    if (entry is! LoginEntry) return const [];
+    final groups = entry.credentials
+        .where(
+          (c) => c.kind == CredentialKind.recoveryCodes && c.secret.isNotEmpty,
+        )
+        .toList();
+    if (groups.isEmpty) return const [];
+    return [
+      _sectionLabel('恢复码 / 备用码'),
+      _fieldCard([
+        for (final g in groups)
+          ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            title: Text(g.label, style: Theme.of(context).textTheme.bodyMedium),
+            children: [
+              SelectableText(
+                g.secret,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontFamily: AppTokens.monoFamily,
+                  height: 1.6,
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () async {
+                    await ClipboardService().copySensitive(
+                      g.secret,
+                      label: g.label,
+                    );
+                    if (mounted) {
+                      AppToast.show(context, '恢复码已复制（30 秒后自动清除）');
+                    }
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 16),
+                  label: const Text('复制全部'),
+                ),
+              ),
+            ],
+          ),
+      ]),
+    ];
+  }
+
+  List<Widget> _buildOtherCredentialsSection(VaultEntry entry) {
+    if (entry is! LoginEntry) return const [];
+    final others = entry.credentials
+        .where(
+          (c) =>
+              (c.kind == CredentialKind.apiKey ||
+                  c.kind == CredentialKind.securityQuestion ||
+                  c.kind == CredentialKind.custom) &&
+              c.secret.isNotEmpty,
+        )
+        .toList();
+    if (others.isEmpty) return const [];
+    return [
+      _sectionLabel('其他凭据'),
+      _fieldCard([
+        for (final c in others)
+          FieldRow(label: c.label, value: c.secret, isSensitive: true),
+      ]),
+    ];
+  }
+
+  List<Widget> _buildArchivedPasswordsSection(VaultEntry entry) {
+    if (entry is! LoginEntry) return const [];
+    final archived = entry.archivedPasswords;
+    if (archived.isEmpty) return const [];
+    return [
+      _sectionLabel('历史密码'),
+      _fieldCard([
+        ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+          title: Text(
+            '历史密码（${archived.length}）',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          children: [
+            for (final c in archived)
+              FieldRow(
+                label: '${c.label} · ${_formatDate(c.archivedAt!)}',
+                value: c.secret,
+                isSensitive: true,
+              ),
+          ],
+        ),
+      ]),
+    ];
+  }
+
   List<Widget> _buildCredentialSection(VaultEntry entry) {
     final rows = _buildFieldRows(entry);
     final cardVisual = entry is BankCardEntry
@@ -456,33 +582,7 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
 
   List<Widget> _buildFieldRows(VaultEntry entry) {
     return switch (entry) {
-      LoginEntry e => [
-        if ((e.username ?? '').isNotEmpty)
-          FieldRow(label: '用户名', value: e.username!),
-        if ((e.email ?? '').isNotEmpty) FieldRow(label: '邮箱', value: e.email!),
-        if ((e.password ?? '').isNotEmpty)
-          FieldRow(
-            label: '密码',
-            value: e.password!,
-            isSensitive: true,
-            footer: _buildStrengthBar(e.password!),
-          ),
-        if ((e.url ?? '').isNotEmpty)
-          FieldRow(
-            label: '网址',
-            value: e.url!,
-            trailing: IconButton(
-              icon: const Icon(Icons.open_in_new_rounded, size: 18),
-              tooltip: '打开链接',
-              onPressed: () async {
-                final uri = Uri.parse(e.url!);
-                if (await canLaunchUrl(uri)) {
-                  await launchUrl(uri, mode: LaunchMode.externalApplication);
-                }
-              },
-            ),
-          ),
-      ],
+      LoginEntry e => _buildLoginRows(e),
       BankCardEntry e => [
         if ((e.cardNumber ?? '').isNotEmpty)
           FieldRow(label: '卡号', value: e.cardNumber!, isSensitive: true),
@@ -511,6 +611,37 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
       ],
       _ => const [],
     };
+  }
+
+  List<Widget> _buildLoginRows(LoginEntry e) {
+    final primaryPassword = e.primaryPassword;
+    return [
+      if ((e.username ?? '').isNotEmpty)
+        FieldRow(label: '用户名', value: e.username!),
+      if ((e.email ?? '').isNotEmpty) FieldRow(label: '邮箱', value: e.email!),
+      if ((e.url ?? '').isNotEmpty)
+        FieldRow(
+          label: '网址',
+          value: e.url!,
+          trailing: IconButton(
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            tooltip: '打开链接',
+            onPressed: () async {
+              final uri = Uri.parse(e.url!);
+              if (await canLaunchUrl(uri)) {
+                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
+            },
+          ),
+        ),
+      if (primaryPassword != null && primaryPassword.secret.isNotEmpty)
+        FieldRow(
+          label: '密码',
+          value: primaryPassword.secret,
+          isSensitive: true,
+          footer: _buildStrengthBar(primaryPassword.secret),
+        ),
+    ];
   }
 
   Widget _buildStrengthBar(String password) {
@@ -809,6 +940,14 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
     return '${date.year}-${date.month.toString().padLeft(2, '0')}-'
         '${date.day.toString().padLeft(2, '0')}';
   }
+}
+
+/// 单条 TOTP 附庸当前的展示态（验证码 + 剩余秒数）
+class _TotpDisplay {
+  final String code;
+  final int remainingSeconds;
+
+  const _TotpDisplay({required this.code, required this.remainingSeconds});
 }
 
 /// 整理分组行：36 徽章 + 标题 + 值区（标签 chips）

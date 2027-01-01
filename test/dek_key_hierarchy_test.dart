@@ -58,22 +58,17 @@ void main() {
 
   tearDown(VaultService.reset);
 
-  VaultEntry login(String id, String password) => LoginEntry(
-    id: id,
-    title: '条目 $id',
-    createdAt: DateTime(2026, 1, 1),
-    updatedAt: DateTime(2026, 1, 1),
-    username: 'user-$id',
-    password: password,
-  );
+  VaultEntry login(String id, String password) =>
+      testLoginEntry(id: id, title: '条目 $id', username: 'user-$id', password: password);
 
-  /// 读出一条条目「password」字段的密文（用于验证改密不重加密数据）
+  /// 读出一条条目「credentials」字段的密文（用于验证改密不重加密数据）
   String cipherOf(String id) {
     final data =
         jsonDecode(storage.store['vault_data']!) as Map<String, dynamic>;
     final entries = data['entries'] as List<dynamic>;
     final entry = entries.firstWhere((e) => (e as Map)['id'] == id);
-    return ((entry as Map)['passwordEncrypted'] as Map)['cipherText'] as String;
+    return ((entry as Map)['credentialsEncrypted'] as Map)['cipherText']
+        as String;
   }
 
   group('新安装', () {

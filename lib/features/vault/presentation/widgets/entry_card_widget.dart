@@ -4,6 +4,7 @@ import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:vaultly_core/vaultly_core.dart';
 import 'entry_type_helper.dart';
 import 'totp_pill.dart';
+import '../../../tools/totp_service.dart';
 import '../../../../ui/theme/tokens.dart';
 import '../../../../ui/theme/vaultly_colors.dart';
 import '../../../../shared/widgets/type_badge.dart';
@@ -50,8 +51,8 @@ class _EntryCardWidgetState extends State<EntryCardWidget> {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
-    final totpSecret = switch (widget.entry) {
-      LoginEntry l when (l.totpSecret ?? '').isNotEmpty => l.totpSecret,
+    final totp = switch (widget.entry) {
+      LoginEntry l => l.primaryTotp,
       _ => null,
     };
 
@@ -101,9 +102,14 @@ class _EntryCardWidgetState extends State<EntryCardWidget> {
                 ],
               ),
             ),
-            if (totpSecret != null) ...[
+            if (totp != null && totp.secret.isNotEmpty) ...[
               const SizedBox(width: AppTokens.spaceS),
-              TotpPill(secret: totpSecret),
+              TotpPill(
+                secret: totp.secret,
+                digits: totp.effectiveTotpDigits,
+                period: totp.effectiveTotpPeriod,
+                algorithm: totpAlgorithmFromName(totp.effectiveTotpAlgorithm),
+              ),
             ],
             if (widget.entry.isFavorite) ...[
               const SizedBox(width: AppTokens.spaceS),
@@ -166,7 +172,7 @@ class _EntryCardWidgetState extends State<EntryCardWidget> {
   /// 类型相关的实质副信息
   String _subtitle(VaultEntry entry) {
     return switch (entry) {
-      LoginEntry l => _firstNonEmpty([l.username, l.email, l.url]) ?? '登录凭证',
+      LoginEntry l => _firstNonEmpty([l.username, l.email, l.url]) ?? '账号',
       BankCardEntry b => _cardTail(b),
       SecureNoteEntry n =>
         (n.content ?? '').isEmpty ? '安全笔记' : _noteSummary(n.content!),

@@ -30,28 +30,47 @@ void main() {
       expect(restored.customFields.first.name, '备注');
     });
 
-    test('LoginEntry 往返保留全部字段', () {
+    test('LoginEntry 往返保留身份字段与凭据附庸', () {
+      final t0 = DateTime(2026);
       final entry = LoginEntry(
         id: 'l1',
         title: 'Google',
-        createdAt: DateTime(2026),
-        updatedAt: DateTime(2026),
+        createdAt: t0,
+        updatedAt: t0,
         username: 'u',
         email: 'e@x.com',
-        password: 'p',
         url: 'https://x.com',
-        totpSecret: 'SECRET',
         notes: 'n',
+        credentials: [
+          AccountCredential(
+            id: 'p1',
+            kind: CredentialKind.password,
+            label: '当前密码',
+            secret: 'p',
+            isPrimary: true,
+            createdAt: t0,
+            updatedAt: t0,
+          ),
+          AccountCredential(
+            id: 't1',
+            kind: CredentialKind.totp,
+            label: '主验证器',
+            secret: 'SECRET',
+            isPrimary: true,
+            createdAt: t0,
+            updatedAt: t0,
+          ),
+        ],
       );
 
       final restored = LoginEntry.fromJson(entry.toJson());
 
       expect(restored.username, 'u');
       expect(restored.email, 'e@x.com');
-      expect(restored.password, 'p');
       expect(restored.url, 'https://x.com');
-      expect(restored.totpSecret, 'SECRET');
       expect(restored.notes, 'n');
+      expect(restored.primaryPassword?.secret, 'p');
+      expect(restored.primaryTotp?.secret, 'SECRET');
       expect(restored.type, EntryType.login);
     });
 

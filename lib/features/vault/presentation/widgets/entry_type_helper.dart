@@ -19,7 +19,7 @@ class EntryTypeHelper {
 
   static String getName(EntryType type) {
     return switch (type) {
-      EntryType.login => '登录凭证',
+      EntryType.login => '账号',
       EntryType.bankCard => '银行卡',
       EntryType.secureNote => '安全笔记',
       EntryType.identity => '身份信息',

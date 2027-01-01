@@ -12,8 +12,17 @@ import '../../../../ui/theme/vaultly_colors.dart';
 /// 每秒刷新一次；密钥无效时静默隐藏，不影响列表渲染。
 class TotpPill extends StatefulWidget {
   final String secret;
+  final int digits;
+  final int period;
+  final Algorithm algorithm;
 
-  const TotpPill({super.key, required this.secret});
+  const TotpPill({
+    super.key,
+    required this.secret,
+    this.digits = 6,
+    this.period = 30,
+    this.algorithm = Algorithm.sha1,
+  });
 
   @override
   State<TotpPill> createState() => _TotpPillState();
@@ -45,8 +54,13 @@ class _TotpPillState extends State<TotpPill> {
 
   void _refresh() {
     try {
-      _code = _service.generateTOTP(widget.secret);
-      _remaining = _service.getRemainingSeconds();
+      _code = _service.generateTOTP(
+        widget.secret,
+        digits: widget.digits,
+        period: widget.period,
+        algorithm: widget.algorithm,
+      );
+      _remaining = _service.getRemainingSeconds(period: widget.period);
       _valid = true;
     } catch (_) {
       _valid = false;
@@ -55,7 +69,9 @@ class _TotpPillState extends State<TotpPill> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_valid || _code.length != 6) return const SizedBox.shrink();
+    if (!_valid || _code.length != widget.digits) {
+      return const SizedBox.shrink();
+    }
 
     final colorScheme = Theme.of(context).colorScheme;
 
@@ -73,7 +89,7 @@ class _TotpPillState extends State<TotpPill> {
             width: 16,
             height: 16,
             child: CircularProgressIndicator(
-              value: _remaining / 30,
+              value: _remaining / widget.period,
               strokeWidth: 2.5,
               color: colorScheme.primary,
               backgroundColor: colorScheme.primary.withAlpha(60),

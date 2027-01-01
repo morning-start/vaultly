@@ -29,14 +29,8 @@ void main() {
     VaultService.reset();
   });
 
-  VaultEntry login(String id, String title) => LoginEntry(
-    id: id,
-    title: title,
-    createdAt: DateTime.now(),
-    updatedAt: DateTime.now(),
-    username: 'alice',
-    password: 'P@ss!',
-  );
+  VaultEntry login(String id, String title) =>
+      testLoginEntry(id: id, title: title, username: 'alice');
 
   /// 建一个「1 个活跃条目 + 1 个已删除条目」的容器
   Future<ProviderContainer> seededContainer() async {

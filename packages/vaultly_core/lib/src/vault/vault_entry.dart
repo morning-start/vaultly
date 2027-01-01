@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// 保险库条目类型。
 ///
 /// 这些类型用于驱动页面表单、列表展示和字段级加密逻辑。
@@ -6,6 +8,152 @@ enum EntryType { login, bankCard, secureNote, identity, custom }
 enum CardType { visa, mastercard, amex, discover, jcb, unionPay, other }
 
 enum FieldType { text, hidden, date, url, email, phone, number }
+
+/// 账号下附庸凭据的类型。
+enum CredentialKind {
+  password,
+  totp,
+  recoveryCodes,
+  apiKey,
+  securityQuestion,
+  custom,
+}
+
+/// 账号附庸凭据（不可变）。
+///
+/// 内嵌于 [LoginEntry.credentials]，随账号整条加密、同步、进回收站。
+class AccountCredential {
+  final String id;
+  final CredentialKind kind;
+  final String label;
+  final String secret;
+  final bool isPrimary;
+  final DateTime? archivedAt;
+  final String? note;
+  final int? totpDigits;
+  final int? totpPeriod;
+  final String? totpAlgorithm;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  const AccountCredential({
+    required this.id,
+    required this.kind,
+    required this.label,
+    required this.secret,
+    this.isPrimary = false,
+    this.archivedAt,
+    this.note,
+    this.totpDigits,
+    this.totpPeriod,
+    this.totpAlgorithm,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  bool get isArchived => archivedAt != null;
+  int get effectiveTotpDigits => totpDigits ?? 6;
+  int get effectiveTotpPeriod => totpPeriod ?? 30;
+  String get effectiveTotpAlgorithm => totpAlgorithm ?? 'sha1';
+
+  AccountCredential copyWith({
+    String? id,
+    CredentialKind? kind,
+    String? label,
+    String? secret,
+    bool? isPrimary,
+    DateTime? archivedAt,
+    bool clearArchivedAt = false,
+    String? note,
+    int? totpDigits,
+    int? totpPeriod,
+    String? totpAlgorithm,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) => AccountCredential(
+    id: id ?? this.id,
+    kind: kind ?? this.kind,
+    label: label ?? this.label,
+    secret: secret ?? this.secret,
+    isPrimary: isPrimary ?? this.isPrimary,
+    archivedAt: clearArchivedAt ? null : (archivedAt ?? this.archivedAt),
+    note: note ?? this.note,
+    totpDigits: totpDigits ?? this.totpDigits,
+    totpPeriod: totpPeriod ?? this.totpPeriod,
+    totpAlgorithm: totpAlgorithm ?? this.totpAlgorithm,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+
+  factory AccountCredential.fromJson(Map<String, dynamic> json) =>
+      AccountCredential(
+        id: json['id'] as String? ?? '',
+        kind: CredentialKind.values.firstWhere(
+          (e) => e.name == json['kind'],
+          orElse: () => CredentialKind.custom,
+        ),
+        label: json['label'] as String? ?? '',
+        secret: json['secret'] as String? ?? '',
+        isPrimary: json['isPrimary'] as bool? ?? false,
+        archivedAt: json['archivedAt'] != null
+            ? DateTime.tryParse(json['archivedAt'] as String)
+            : null,
+        note: json['note'] as String?,
+        totpDigits: json['totpDigits'] as int?,
+        totpPeriod: json['totpPeriod'] as int?,
+        totpAlgorithm: json['totpAlgorithm'] as String?,
+        createdAt: DateTime.parse(json['createdAt'] as String),
+        updatedAt: DateTime.parse(json['updatedAt'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': kind.name,
+    'label': label,
+    'secret': secret,
+    'isPrimary': isPrimary,
+    'archivedAt': archivedAt?.toIso8601String(),
+    'note': note,
+    'totpDigits': totpDigits,
+    'totpPeriod': totpPeriod,
+    'totpAlgorithm': totpAlgorithm,
+    'createdAt': createdAt.toIso8601String(),
+    'updatedAt': updatedAt.toIso8601String(),
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountCredential &&
+          other.id == id &&
+          other.kind == kind &&
+          other.label == label &&
+          other.secret == secret &&
+          other.isPrimary == isPrimary &&
+          other.archivedAt == archivedAt &&
+          other.note == note &&
+          other.totpDigits == totpDigits &&
+          other.totpPeriod == totpPeriod &&
+          other.totpAlgorithm == totpAlgorithm &&
+          other.createdAt == createdAt &&
+          other.updatedAt == updatedAt;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    kind,
+    label,
+    secret,
+    isPrimary,
+    archivedAt,
+    note,
+    totpDigits,
+    totpPeriod,
+    totpAlgorithm,
+    createdAt,
+    updatedAt,
+  );
+}
 
 /// 自定义字段数据结构（不可变）。
 ///
@@ -108,6 +256,75 @@ class VaultBaseData {
         ? DateTime.tryParse(json['deletedAt'] as String)
         : null,
   );
+}
+
+List<AccountCredential> _parseCredentialList(Object? raw) {
+  if (raw is List) {
+    return raw
+        .whereType<Map>()
+        .map((e) => AccountCredential.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+  if (raw is String && raw.isNotEmpty) {
+    final decoded = jsonDecode(raw);
+    if (decoded is List) {
+      return decoded
+          .whereType<Map>()
+          .map((e) => AccountCredential.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+  }
+  return const [];
+}
+
+List<AccountCredential> _liftLegacyCredentials(
+  VaultBaseData b,
+  Map<String, dynamic> json,
+) {
+  final result = <AccountCredential>[];
+  final legacyPassword = json['password'] as String?;
+  if (legacyPassword != null && legacyPassword.isNotEmpty) {
+    result.add(
+      AccountCredential(
+        id: '${b.id}-legacy-password',
+        kind: CredentialKind.password,
+        label: '当前密码',
+        secret: legacyPassword,
+        isPrimary: true,
+        createdAt: b.createdAt,
+        updatedAt: b.updatedAt,
+      ),
+    );
+  }
+  final legacyTotp = json['totpSecret'] as String?;
+  if (legacyTotp != null && legacyTotp.isNotEmpty) {
+    result.add(
+      AccountCredential(
+        id: '${b.id}-legacy-totp',
+        kind: CredentialKind.totp,
+        label: '主验证器',
+        secret: legacyTotp,
+        isPrimary: true,
+        totpDigits: 6,
+        totpPeriod: 30,
+        totpAlgorithm: 'sha1',
+        createdAt: b.createdAt,
+        updatedAt: b.updatedAt,
+      ),
+    );
+  }
+  return result;
+}
+
+bool _sameCredentials(
+  List<AccountCredential> a,
+  List<AccountCredential> b,
+) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// 保险库基础条目（不可变）。
@@ -223,19 +440,17 @@ class VaultEntry {
 class LoginEntry extends VaultEntry {
   final String? username;
   final String? email;
-  final String? password;
   final String? url;
-  final String? totpSecret;
   final String? notes;
+  final List<AccountCredential> credentials;
 
   LoginEntry.base(
     super.b, {
     this.username,
     this.email,
-    this.password,
     this.url,
-    this.totpSecret,
     this.notes,
+    this.credentials = const [],
   }) : super.base();
 
   const LoginEntry({
@@ -251,22 +466,24 @@ class LoginEntry extends VaultEntry {
     super.deletedAt,
     this.username,
     this.email,
-    this.password,
     this.url,
-    this.totpSecret,
     this.notes,
+    this.credentials = const [],
   });
 
   factory LoginEntry.fromJson(Map<String, dynamic> json) {
     final b = VaultBaseData.fromJson(json);
+    final parsed = _parseCredentialList(json['credentials']);
+    final credentials = parsed.isEmpty
+        ? _liftLegacyCredentials(b, json)
+        : parsed;
     return LoginEntry.base(
       b,
       username: json['username'] as String?,
       email: json['email'] as String?,
-      password: json['password'] as String?,
       url: json['url'] as String?,
-      totpSecret: json['totpSecret'] as String?,
       notes: json['notes'] as String?,
+      credentials: credentials,
     );
   }
 
@@ -281,12 +498,9 @@ class LoginEntry extends VaultEntry {
     bool clearFolderId = false,
     String? username,
     String? email,
-    String? password,
     String? url,
-    String? totpSecret,
     String? notes,
-    bool clearPassword = false,
-    bool clearTotpSecret = false,
+    List<AccountCredential>? credentials,
     DateTime? deletedAt,
     bool clearDeletedAt = false,
   }) => LoginEntry(
@@ -302,10 +516,9 @@ class LoginEntry extends VaultEntry {
     deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
     username: username ?? this.username,
     email: email ?? this.email,
-    password: clearPassword ? null : (password ?? this.password),
     url: url ?? this.url,
-    totpSecret: clearTotpSecret ? null : (totpSecret ?? this.totpSecret),
     notes: notes ?? this.notes,
+    credentials: credentials ?? this.credentials,
   );
 
   @override
@@ -313,19 +526,17 @@ class LoginEntry extends VaultEntry {
     ...super.toJson(),
     'username': username,
     'email': email,
-    'password': password,
     'url': url,
-    'totpSecret': totpSecret,
     'notes': notes,
+    'credentials': credentials.map((e) => e.toJson()).toList(),
   };
 
   bool _fieldsEqual(LoginEntry other) =>
       other.username == username &&
       other.email == email &&
-      other.password == password &&
       other.url == url &&
-      other.totpSecret == totpSecret &&
-      other.notes == notes;
+      other.notes == notes &&
+      _sameCredentials(other.credentials, credentials);
 
   @override
   bool operator ==(Object other) =>
@@ -337,11 +548,113 @@ class LoginEntry extends VaultEntry {
     super.hashCode,
     username,
     email,
-    password,
     url,
-    totpSecret,
     notes,
+    Object.hashAll(credentials),
   );
+}
+
+extension LoginEntryCredentials on LoginEntry {
+  /// 活跃（未归档）密码，主密码排第一。
+  List<AccountCredential> get activePasswords {
+    final active = credentials
+        .where((c) => c.kind == CredentialKind.password && !c.isArchived)
+        .toList();
+    final primary = active.where((c) => c.isPrimary).toList();
+    if (primary.isEmpty) return active;
+    return [
+      primary.first,
+      ...active.where((c) => c.id != primary.first.id),
+    ];
+  }
+
+  AccountCredential? get primaryPassword {
+    final active = credentials
+        .where((c) => c.kind == CredentialKind.password && !c.isArchived)
+        .toList();
+    if (active.isEmpty) return null;
+    return active.firstWhere((c) => c.isPrimary, orElse: () => active.first);
+  }
+
+  List<AccountCredential> get archivedPasswords => credentials
+      .where((c) => c.kind == CredentialKind.password && c.isArchived)
+      .toList();
+
+  List<AccountCredential> get totpCredentials =>
+      credentials.where((c) => c.kind == CredentialKind.totp).toList();
+
+  AccountCredential? get primaryTotp {
+    final totps = totpCredentials;
+    if (totps.isEmpty) return null;
+    return totps.firstWhere((c) => c.isPrimary, orElse: () => totps.first);
+  }
+
+  /// 更换主密码：旧主密码归档，新密码成为唯一主密码。
+  LoginEntry rotatePrimaryPassword(
+    AccountCredential newPassword, {
+    DateTime? at,
+  }) {
+    if (newPassword.kind != CredentialKind.password) {
+      throw ArgumentError.value(
+        newPassword.kind,
+        'newPassword.kind',
+        '必须是密码附庸',
+      );
+    }
+    final now = at ?? DateTime.now();
+    final next = <AccountCredential>[
+      for (final c in credentials)
+        if (c.kind == CredentialKind.password && c.isPrimary && !c.isArchived)
+          c.copyWith(isPrimary: false, archivedAt: now, updatedAt: now)
+        else if (c.kind == CredentialKind.password && c.isPrimary)
+          c.copyWith(isPrimary: false, updatedAt: now)
+        else
+          c,
+      newPassword.copyWith(
+        isPrimary: true,
+        clearArchivedAt: true,
+        updatedAt: now,
+      ),
+    ];
+    return copyWith(credentials: next, updatedAt: now);
+  }
+}
+
+/// 归一化主附庸标记（原地替换列表中的不可变元素）。
+///
+/// - 密码 / TOTP 各至多一个主附庸；无主时第一条活跃项自动成为主；
+/// - 归档密码、恢复码、其他凭据永远不是主。
+void normalizeCredentialPrimaries(List<AccountCredential> credentials) {
+  for (var i = 0; i < credentials.length; i++) {
+    final c = credentials[i];
+    if (c.kind != CredentialKind.password &&
+        c.kind != CredentialKind.totp) {
+      if (c.isPrimary) {
+        credentials[i] = c.copyWith(isPrimary: false);
+      }
+      continue;
+    }
+    if (c.isArchived && c.isPrimary) {
+      credentials[i] = c.copyWith(isPrimary: false);
+    }
+  }
+  for (final kind in [CredentialKind.password, CredentialKind.totp]) {
+    final active = credentials
+        .where((c) => c.kind == kind && !c.isArchived)
+        .toList();
+    if (active.isEmpty) continue;
+    final primary = active.where((c) => c.isPrimary).toList();
+    final keepId = primary.isNotEmpty ? primary.first.id : active.first.id;
+    for (var i = 0; i < credentials.length; i++) {
+      final c = credentials[i];
+      if (c.kind == kind && !c.isArchived) {
+        final shouldBePrimary = c.id == keepId;
+        if (c.isPrimary != shouldBePrimary) {
+          credentials[i] = c.copyWith(isPrimary: shouldBePrimary);
+        }
+      }
+    }
+  }
 }
 
 class BankCardEntry extends VaultEntry {

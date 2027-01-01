@@ -15,11 +15,21 @@ void main() {
         createdAt: t0,
         updatedAt: updatedAt ?? t0,
         username: 'alice',
-        password: 'P@ss!',
+        credentials: [
+          AccountCredential(
+            id: '$id-p1',
+            kind: CredentialKind.password,
+            label: '当前密码',
+            secret: 'P@ss!',
+            isPrimary: true,
+            createdAt: t0,
+            updatedAt: t0,
+          ),
+        ],
       );
 
   group('v2 负载形状', () {
-    test('声明 schemaVersion 2，并把条目放进 vault.entries', () {
+    test('声明 schemaVersion 3，并把条目放进 vault.entries', () {
       final payload = BackupPayload.encode([login('a')]);
 
       expect(payload['schemaVersion'], BackupPayload.currentSchema);
@@ -116,6 +126,32 @@ void main() {
         () => BackupPayload.decode({'schemaVersion': 2}),
         throwsA(isA<FormatException>()),
       );
+    });
+
+    test('v2 旧备份里的登录标量字段解码为附庸', () {
+      final legacy = {
+        'schemaVersion': 2,
+        'exportTime': '2026-01-01T00:00:00.000',
+        'vault': {
+          'entries': [
+            {
+              'id': 'old',
+              'title': '旧账号',
+              'createdAt': t0.toIso8601String(),
+              'updatedAt': t0.toIso8601String(),
+              'type': 'login',
+              'username': 'alice',
+              'password': 'OldP@ss!',
+              'totpSecret': 'JBSWY3DPEHPK3PXP',
+            },
+          ],
+        },
+      };
+
+      final contents = BackupPayload.decode(legacy);
+      final entry = contents.entries.single as LoginEntry;
+      expect(entry.primaryPassword?.secret, 'OldP@ss!');
+      expect(entry.primaryTotp?.secret, 'JBSWY3DPEHPK3PXP');
     });
   });
 

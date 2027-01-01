@@ -9,9 +9,10 @@ class TOTPService {
     String secret, {
     int digits = _defaultDigits,
     int period = _defaultPeriod,
+    Algorithm algorithm = Algorithm.sha1,
   }) {
     final counter = _getTimeCounter(period);
-    return _generateHOTP(secret, counter, digits);
+    return _generateHOTP(secret, counter, digits, algorithm);
   }
 
   bool validateTOTP(
@@ -20,13 +21,19 @@ class TOTPService {
     int window = 1,
     int digits = _defaultDigits,
     int period = _defaultPeriod,
+    Algorithm algorithm = Algorithm.sha1,
   }) {
     if (code.length != digits) return false;
 
     final counter = _getTimeCounter(period);
 
     for (int i = -window; i <= window; i++) {
-      final expectedCode = _generateHOTP(secret, counter + i, digits);
+      final expectedCode = _generateHOTP(
+        secret,
+        counter + i,
+        digits,
+        algorithm,
+      );
       if (expectedCode == code) {
         return true;
       }
@@ -73,7 +80,7 @@ class TOTPService {
 
       final digits = int.tryParse(query['digits'] ?? '') ?? _defaultDigits;
       final period = int.tryParse(query['period'] ?? '') ?? _defaultPeriod;
-      final algorithm = _parseAlgorithm(query['algorithm']);
+      final algorithm = totpAlgorithmFromName(query['algorithm']);
 
       return TOTPConfig(
         secret: secret.toUpperCase(),
@@ -115,11 +122,20 @@ class TOTPService {
     return now ~/ period;
   }
 
-  String _generateHOTP(String secret, int counter, int digits) {
+  String _generateHOTP(
+    String secret,
+    int counter,
+    int digits,
+    Algorithm algorithm,
+  ) {
     final key = _base32Decode(secret);
     final counterBytes = _intToBytes(counter);
 
-    final hmac = Hmac(sha1, key);
+    final Hmac hmac = Hmac(switch (algorithm) {
+      Algorithm.sha1 => sha1,
+      Algorithm.sha256 => sha256,
+      Algorithm.sha512 => sha512,
+    }, key);
     final digest = hmac.convert(counterBytes);
     final hash = digest.bytes;
 
@@ -179,17 +195,6 @@ class TOTPService {
     return result;
   }
 
-  Algorithm _parseAlgorithm(String? algo) {
-    switch (algo?.toUpperCase()) {
-      case 'SHA256':
-        return Algorithm.sha256;
-      case 'SHA512':
-        return Algorithm.sha512;
-      default:
-        return Algorithm.sha1;
-    }
-  }
-
   String _algorithmToString(Algorithm algo) {
     switch (algo) {
       case Algorithm.sha1:
@@ -199,6 +204,20 @@ class TOTPService {
       case Algorithm.sha512:
         return 'SHA512';
     }
+  }
+}
+
+/// 把算法名字（如 `SHA256`，大小写不敏感）映射到 [Algorithm]。
+///
+/// 未知或空值一律回退到 SHA1，与 otpauth:// 的默认约定一致。
+Algorithm totpAlgorithmFromName(String? name) {
+  switch (name?.toUpperCase()) {
+    case 'SHA256':
+      return Algorithm.sha256;
+    case 'SHA512':
+      return Algorithm.sha512;
+    default:
+      return Algorithm.sha1;
   }
 }
 

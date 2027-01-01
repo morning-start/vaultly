@@ -24,6 +24,7 @@ App 通过 path 依赖引用核心包（`pubspec.yaml`：`vaultly_core: path: pa
 | `VaultEntry` + 4 子类 | vaultly_core | `packages/vaultly_core/lib/src/vault/vault_entry.dart` | 不可变条目模型 |
 | `CustomField` / `EntryType` / `CardType` / `FieldType` | vaultly_core | 同上 | 字段与枚举 |
 | `VaultBaseData` | vaultly_core | 同上 | fromJson 公共字段包（消重辅助） |
+| `AccountCredential` / `CredentialKind` | vaultly_core | `packages/vaultly_core/lib/src/vault/vault_entry.dart` | 账号附庸凭据与类型枚举，内嵌于 `LoginEntry.credentials` |
 | 墓碑操作函数 | vaultly_core | `packages/vaultly_core/lib/src/vault/vault_tombstone.dart` | 删除/恢复/过期清除 |
 | 条目编解码 | vaultly_core | `packages/vaultly_core/lib/src/vault/entry_codec.dart` | `parseVaultEntry` 统一分发 |
 | 加密策略 | vaultly_core | `packages/vaultly_core/lib/src/vault/encryption/` | 字段级加密映射 |
@@ -58,7 +59,9 @@ classDiagram
     VaultEntry <|-- IdentityEntry
     VaultEntry *-- CustomField
     VaultEntry o-- VaultTombstoneOps : markEntryDeleted / clearEntryDeletion
-    class LoginEntry { +String? username +String? email +String? password +String? url +String? totpSecret +String? notes }
+    class LoginEntry { +String? username +String? email +String? url +String? notes +List~AccountCredential~ credentials }
+    LoginEntry *-- AccountCredential
+    class AccountCredential { <<immutable>> +String id +CredentialKind kind +String label +String secret +bool isPrimary +DateTime? archivedAt +String? note +int? totpDigits +int? totpPeriod +String? totpAlgorithm +DateTime createdAt +DateTime updatedAt }
     class BankCardEntry { +String? cardNumber +String? cardHolderName +int? expiryMonth +int? expiryYear +String? cvv +String? bankName +CardType? cardType }
     class SecureNoteEntry { +String? content +bool isMarkdown }
     class IdentityEntry { +String? firstName +String? lastName +String? middleName +DateTime? birthDate +String? idNumber +String? address +String? phone +String? email }
@@ -115,24 +118,32 @@ class VaultEntry {
 
 | 子类 | type 默认值 | 自有字段（全部 `final`，除标注外均可空） |
 |------|------------|------------------------------------------|
-| `LoginEntry` | `EntryType.login` | `username` `email` `password` `url` `totpSecret` `notes`（均 String?） |
+| `LoginEntry` | `EntryType.login` | `username` `email` `url` `notes`（String?）+ `credentials`（`List<AccountCredential>`，默认 `const []`） |
 | `BankCardEntry` | `EntryType.bankCard` | `cardNumber` `cardHolderName`（String?）`expiryMonth` `expiryYear`（int?）`cvv`（String?）`bankName`（String?）`cardType`（CardType?） |
 | `SecureNoteEntry` | `EntryType.secureNote` | `content`（String?）、`isMarkdown`（bool，默认 false） |
 | `IdentityEntry` | `EntryType.identity` | `firstName` `lastName` `middleName`（String?）`birthDate`（DateTime?）`idNumber` `address` `phone` `email`（String?） |
 
-**EntryType / CardType / FieldType 实际枚举值**（vault_entry.dart 顶部）：
+`AccountCredential`（不可变）：`id` / `kind` / `label` / `secret` / `isPrimary` /
+`archivedAt` / `note` / `totpDigits` / `totpPeriod` / `totpAlgorithm` /
+`createdAt` / `updatedAt`；`archivedAt != null` 表示历史密码。旧 `password` /
+`totpSecret` 不再作为 `LoginEntry` 字段暴露：`LoginEntry.fromJson` 在
+`credentials` 为空时通过 `_liftLegacyCredentials` 把旧标量抬升为「当前密码」/
+「主验证器」附庸（仅用于读取 v2 旧数据）。
+
+**EntryType / CardType / FieldType / CredentialKind 实际枚举值**（vault_entry.dart 顶部）：
 
 ```dart
 enum EntryType { login, bankCard, secureNote, identity, custom }
 enum CardType { visa, mastercard, amex, discover, jcb, unionPay, other }
 enum FieldType { text, hidden, date, url, email, phone, number }
+enum CredentialKind { password, totp, recoveryCodes, apiKey, securityQuestion, custom }
 ```
 
 ### 2.3 copyWith 使用示例
 
 ```dart
-// 修改密码：新实例替换旧实例，Provider/内存态引用不会被就地篡改
-final updated = entry.copyWith(password: newPassword, updatedAt: DateTime.now());
+// 修改密码：旧主密码归档、新密码成为主密码，返回新实例（见 rotatePrimaryPassword）
+final updated = entry.rotatePrimaryPassword(newCredential, at: DateTime.now());
 // 从回收站恢复（等价封装见 vault_tombstone.dart 的 clearEntryDeletion）
 final restored = entry.copyWith(clearDeletedAt: true, updatedAt: DateTime.now());
 ```
@@ -239,15 +250,16 @@ enum ConflictResolution { keepLocal, keepRemote, merge, skip }
 返回 `VaultMergeResult`（entries + remoteAdded/remoteUpdated/remoteDeleted/
 remoteRestored/localKept 统计）。不做字段级合并（已知取舍）。
 
-## 7. 备份负载格式：v1/v2 对比
+## 7. 备份负载格式：v1/v2/v3
 
 实现：`packages/vaultly_core/lib/src/sync/backup_payload.dart`，
-当前 `BackupPayload.currentSchema = 2`。
+当前 `BackupPayload.currentSchema = 3`。
 
-| | v1（历史格式，≤v4.0.1 仍可读） | v2（ADR-006 R3，当前写出） |
-|---|---|---|
-| 外层结构 | `{version: 1, exportTime, entries: [...]}` | `{schemaVersion: 2, exportTime, vault: {entries: [...]}}` |
-| 墓碑 | 无，删除即物理删除 → 合并会让别处删掉的条目复活 | 含在 `vault.entries` 里（带 `deletedAt`），并已剔除超龄墓碑 |
+| | v1（历史格式，仍可读） | v2（ADR-006 R3，仍可读） | v3（账号中心，当前写出） |
+|---|---|---|---|
+| 外层结构 | `{version: 1, exportTime, entries: [...]}` | `{schemaVersion: 2, exportTime, vault: {entries: [...]}}` | `{schemaVersion: 3, exportTime, vault: {entries: [...]}}`（沿用 v2 外层结构） |
+| 墓碑 | 无，删除即物理删除 → 合并会让别处删掉的条目复活 | 含在 `vault.entries` 里（带 `deletedAt`），并已剔除超龄墓碑 | 同 v2，含墓碑并剔除超龄墓碑 |
+| 登录条目 | 单值 `password` / `totpSecret` | 同 v1 单值标量 | 改为 `credentials` 附庸列表（落盘时整段加密为 `credentialsEncrypted`） |
 
 **v2 为什么换外层键名（`entries` → `vault.entries`）**：旧版读取只认
 `data['entries']` 且 `fromJson` 静默忽略未知字段。若 v2 把墓碑继续写在
@@ -256,6 +268,13 @@ remoteRestored/localKept 统计）。不做字段级合并（已知取舍）。
 改成嵌套键后，旧版取 `data['entries']` 得 null，直接报「下载数据为空」并
 **拒绝应用**——改不了旧版，但至少让它 fail-closed，不静默损坏数据。
 代价：升级当天所有设备必须一起升级（版本窗口规则，见 ADR-006 §5）。
+
+**v3 为什么不换外层键名**：v3 只改登录条目的内层结构（`password`/`totpSecret`
+→ `credentials` 附庸列表），外层仍为 `{schemaVersion, exportTime, vault.entries}`；
+旧版（认到 `schemaVersion: 2` 为止）读到 `schemaVersion: 3` 时由版本闸门抛
+`BackupVersionException` 直接拒绝（fail-closed），不会「尽力解析」。读取 v2/v1
+旧备份时，`passwordEncrypted`/`totpSecretEncrypted`（或 v1 明文）解密后由
+`LoginEntry.fromJson` 抬升为附庸（见 §8）。
 
 相关类型：
 
@@ -267,13 +286,14 @@ remoteRestored/localKept 统计）。不做字段级合并（已知取舍）。
 ## 8. 本地存储格式 schemaVersion
 
 App 侧 `lib/features/vault/data/vault_service.dart`，
-`currentSchemaVersion = 2`（v1 → v2 即新增 `deletedAt` 墓碑字段）。
+`currentSchemaVersion = 3`（v1 → v2 新增 `deletedAt` 墓碑字段；
+v2 → v3 登录条目改为内嵌 `credentials` 附庸列表）。
 
 持久化负载（FlutterSecureStorage key `vault_data`）：
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "entries": [ /* 每条为「策略加密后的条目 JSON」：敏感字段替换为
                  <field>Encrypted 的 EncryptedData 对象，明文字段被移除 */ ],
   "updatedAt": "2026-10-31T00:00:00.000Z"
@@ -284,7 +304,8 @@ App 侧 `lib/features/vault/data/vault_service.dart`，
 
 - 写入前先 `pruneExpiredTombstones`，超龄墓碑不落盘、不上传。
 - 写入顺序防损：① 序列化后**回读校验**（解不出或条目数不一致即放弃本次保存）；② 当前主数据留作写前备份 `vault_data.prev`；③ 最后才写主存储区。主数据读不出来时自动回退写前备份（`recoveredFromPrevious` 置位供 UI 提示）。
-- 加密策略按类型分派：`LoginEncryptionStrategy` / `BankCardEncryptionStrategy` / `SecureNoteEncryptionStrategy` / `IdentityEncryptionStrategy`（custom 无策略），继承 `FieldBasedEncryptionStrategy`，各策略用 `encryptedFieldMap` 声明「原字段名 → 加密字段名」，明文字段一律移除，绝不与密文并存。
+- 加密策略按类型分派：`LoginEncryptionStrategy` / `BankCardEncryptionStrategy` / `SecureNoteEncryptionStrategy` / `IdentityEncryptionStrategy`（custom 无策略），继承 `FieldBasedEncryptionStrategy`，各策略用 `encryptedFieldMap` 声明「原字段名 → 加密字段名」，明文字段一律移除，绝不与密文并存。登录策略中 `credentials` → `credentialsEncrypted`（整段附庸列表的 JSON 字符串加密为单个密文）；`password`/`totpSecret` 映射仅用于解密 v2 旧数据，`getFieldValue` 对这两项返回 null，因此 v3 不再写出。
+- v2 → v3 迁移（惰性，读写时完成）：读取 v2 时 `passwordEncrypted` / `totpSecretEncrypted` 解密为明文标量，`LoginEntry.fromJson` 在 `credentials` 为空时将其抬升为「当前密码」/「主验证器」附庸（`isPrimary: true`，TOTP 参数默认 6 位 / 30 秒 / sha1）；下次保存统一写 `schemaVersion: 3`，只输出 `credentials`（加密为 `credentialsEncrypted`），旧标量 `password`/`totpSecret` 与旧密文 `passwordEncrypted`/`totpSecretEncrypted` 均不再落盘。
 
 ## 9. 序列化与版本闸门
 

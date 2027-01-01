@@ -28,14 +28,7 @@ void main() {
   });
 
   VaultEntry login({String id = 'login-1', String password = 'P@ss!'}) =>
-      LoginEntry(
-        id: id,
-        title: '登录条目',
-        createdAt: DateTime(2026, 1, 1),
-        updatedAt: DateTime(2026, 1, 1),
-        username: 'alice',
-        password: password,
-      );
+      testLoginEntry(id: id, username: 'alice', password: password);
 
   VaultService freshService() =>
       VaultService(secureStorage: const FlutterSecureStorage());
@@ -55,7 +48,8 @@ void main() {
       final entries = json['entries'] as List<dynamic>;
       expect(entries, hasLength(1));
       expect(entries.first['password'], isNull, reason: '明文 password 不得落盘');
-      expect(entries.first['passwordEncrypted'], isNotNull);
+      expect(entries.first['credentials'], isNull, reason: '明文 credentials 不得落盘');
+      expect(entries.first['credentialsEncrypted'], isNotNull);
     });
 
     test('saveVault → 新实例 loadVault roundtrip 恢复原始字段', () async {
@@ -70,7 +64,7 @@ void main() {
       final loaded = await reloaded.getEntry(id);
       expect(loaded, isA<LoginEntry>());
       expect((loaded as LoginEntry).username, 'alice');
-      expect(loaded.password, 'P@ss!');
+      expect(loaded.primaryPassword?.secret, 'P@ss!');
     });
 
     test('loadVault 空数据时 entries 为空列表且不抛异常', () async {

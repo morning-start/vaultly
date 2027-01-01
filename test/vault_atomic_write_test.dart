@@ -30,14 +30,8 @@ void main() {
 
   tearDown(VaultService.reset);
 
-  VaultEntry login(String id) => LoginEntry(
-    id: id,
-    title: '条目 $id',
-    createdAt: DateTime(2026, 1, 1),
-    updatedAt: DateTime(2026, 1, 1),
-    username: 'user-$id',
-    password: 'secret-$id',
-  );
+  VaultEntry login(String id) =>
+      testLoginEntry(id: id, title: '条目 $id', username: 'user-$id', password: 'secret-$id');
 
   VaultService freshService() {
     final service = VaultService(secureStorage: const FlutterSecureStorage());
