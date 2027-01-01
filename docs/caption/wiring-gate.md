@@ -5,7 +5,7 @@
   - C1 `dart run tool/wiring_check.dart` 能列出当前「生产零调用」的公开符号，并给出 `file:line`。
   - C2 允许清单 + 棘轮：`maxUnwired` 只降不升；人为新增一个未接线 provider 时必须 exit 1。
   - C3 错误码交叉校验：代码里出现的 `code:` 常量必须在 `docs/design/07-封闭集.md` 里登记，未登记的计入 todo 并受棘轮约束。
-  - C4 批 0 接入 CI（`build-android.yml` 的 analyze-and-test 步骤）。
+  - C4 批 0 接入 CI（`.github/workflows/build-android.yml` 的 analyze-and-test 步骤）。
   - C5 批 0.5：迁移 marker 存在且数据只能用旧密钥解开时，解锁能读回数据并清掉半完成状态（DEK + 标记），下次解锁重新迁移；有测试覆盖。
 - Gate: `dart run tool/wiring_check.dart` exit 0 且 `flutter test` 全绿；每项另有自己的验收命令。
 - Flow: A（改代码）。
@@ -31,21 +31,21 @@
 - Saw: 5 条未接线里，有的是真债（`vaultSearchProvider`），有的可能只是「测试在用、界面另算」，一刀切拦住会让门禁第一天就被关掉；而不拦又变成了纯报告。
 - Decided: 用显式清单把 `keep`（合法未接线）与 `todo`（真债）分开，再加 `maxUnwired` 棘轮：未登记的发现直接失败（新增债必须显式记账），todo 数只许降；清掉一条要同步把上限降一档。
 - Did: 新增 `tool/wiring_allowlist.txt`（5 条 todo + maxUnwired 5），扫描器改为分类输出、未知即失败、并提示「清单里已接线的条目可以删」。
-- Evidence: `dart run tool/wiring_check.dart` → 「未接线 5 个（keep 0 / todo 5 / 上限 5）… OK: 未接线 5 ≤ 上限 5，且没有未登记符号」，exit 0。守卫证明两次：① 临时新建 `lib/__gate_probe.dart` 写 `final probeOrphanProvider = 42;` → 「FAIL 未登记的未接线符号: probeOrphanProvider」，exit 1；② 把上限改成 4 → 「FAIL todo 5 超过棘轮上限 4」，exit 1；两处都还原后 exit 0。
+- Evidence: `dart run tool/wiring_check.dart` → 「未接线 5 个（keep 0 / todo 5 / 上限 5）… OK: 未接线 5 ≤ 上限 5，且没有未登记符号」，exit 0。守卫证明两次：① 临时新建 lib/__gate_probe.dart 写 `final probeOrphanProvider = 42;` → 「FAIL 未登记的未接线符号: probeOrphanProvider」，exit 1；② 把上限改成 4 → 「FAIL todo 5 超过棘轮上限 4」，exit 1；两处都还原后 exit 0。
 - Outcome: done
 ## 3. 错误码交叉校验：一跑就发现目录漏了 20 个码
 
 - Saw: 设计文档里说目录共 17 个码，但把「代码里出现的 `code:` 字面量」与目录做交叉校验后，实际用到 20 个、其中 **20 个未登记**——`AUTH_*`/`CRYPTO_*`/`NETWORK_*`/`SYNC_*`/`VAULT_*` 全在代码里，目录里一个都没有；目录里那条 `codeBackupVersionUnsupported` 记的是**常量名**，而线上传的是值 `BACKUP_VERSION_UNSUPPORTED`，两边永远对不上。
 - Decided: 一次把 20 个既有码补登记进 07（用 wire 值，不写常量名），棘轮 `maxUnregisteredCodes` 直接设 0——这比留 20 条债更诚实，因为它们的触发条件在代码里写得清清楚楚。
 - Did: 新增 `tool/code_catalog_check.dart`（扫 lib/ 与 packages/ 的 `code:` 与 `codeXxx = ` 字面量，对照 07 的表格）与 `tool/code_catalog_allow.txt`（棘轮 0）；07 补 20 行并修正计数；05 §7 的「目录共 17 行」同步改为 36。
-- Evidence: `dart run tool/code_catalog_check.dart` → 「目录已登记 36 个；代码里用到 20 个；未登记 0 个（上限 0）… OK」，exit 0；守卫证明：临时写入带 `code: 'ZZZ_NOT_REGISTERED'` 的 `lib/__code_probe.dart` → 「未登记 1 个（上限 0）」+「FAIL」，exit 1，删除后 exit 0；`node docs/caption/check_codes.mjs` → 「登记 36 个码（去重 36）/ OK」，文档侧与代码侧对齐。
+- Evidence: `dart run tool/code_catalog_check.dart` → 「目录已登记 36 个；代码里用到 20 个；未登记 0 个（上限 0）… OK」，exit 0；守卫证明：临时写入带 `code: 'ZZZ_NOT_REGISTERED'` 的 lib/__code_probe.dart → 「未登记 1 个（上限 0）」+「FAIL」，exit 1，删除后 exit 0；`node docs/caption/check_codes.mjs` → 「登记 36 个码（去重 36）/ OK」，文档侧与代码侧对齐。
 - Outcome: done
 ## 4. 把两道门禁接进 CI
 
 - Saw: 两个工具都只能手动跑，CI 不跑就等于没有——批 0 的价值全在「每次提交都算一遍」。
 - Decided: 接在 `analyze-and-test` 的「运行代码分析」之后、「运行测试」之前：两条都是纯 `dart run`，无 Flutter 依赖、秒级完成，失败原因会直接指向符号或错误码。
-- Did: `build-android.yml` 与 `pr-check.yml` 各加两步：接线门禁、错误码交叉校验。
-- Evidence: 两个文件里各出现 2 处（`build-android.yml:58/61`、`pr-check.yml:48/51`）；本地等价命令 `dart run tool/wiring_check.dart` → 「OK: 未接线 5 ≤ 上限 5」、`dart run tool/code_catalog_check.dart` → 「OK: 未登记 0 ≤ 上限 0」。CI 首跑要等下一次 tag 或 PR（本轮未推 tag）。
+- Did: `.github/workflows/build-android.yml` 与 `.github/workflows/pr-check.yml` 各加两步：接线门禁、错误码交叉校验。
+- Evidence: 两个文件里各出现 2 处（`.github/workflows/build-android.yml:58`/`:61`、`.github/workflows/pr-check.yml:48`/`:51`）；本地等价命令 `dart run tool/wiring_check.dart` → 「OK: 未接线 5 ≤ 上限 5」、`dart run tool/code_catalog_check.dart` → 「OK: 未登记 0 ≤ 上限 0」。CI 首跑要等下一次 tag 或 PR（本轮未推 tag）。
 - Outcome: done
 ## 5. 批 0.5：迁移标记——让「开过头」的中断状态可见且可清理
 
@@ -58,7 +58,7 @@
 ## 收尾：本轮结论
 
 - 门禁：`dart run tool/wiring_check.dart` → `OK: 未接线 5 ≤ 上限 5，且没有未登记符号`（exit 0）；`dart run tool/code_catalog_check.dart` → `OK: 未登记 0 ≤ 上限 0`（exit 0）；`flutter test` → `+104: All tests passed!`；`flutter analyze` → No issues found。
-- 判据：C1 ✅ 扫描器报 5 个零调用 provider 且带 `file:line`；C2 ✅ 允许清单 + 棘轮，注入假 provider 与降档到 4 都 exit 1；C3 ✅ 20 个既有错误码补登记（目录 17→36），注入 `ZZZ_NOT_REGISTERED` exit 1，棘轮 0；C4 ✅ 两个工作流各加两步（`build-android.yml:58/61`、`pr-check.yml:48/51`），本地等价命令绿——**CI 首跑未验证**，见下；C5 ✅ 标记 + 回退清理，测试断言标记与 wrappedDek 均被清。
+- 判据：C1 ✅ 扫描器报 5 个零调用 provider 且带 `file:line`；C2 ✅ 允许清单 + 棘轮，注入假 provider 与降档到 4 都 exit 1；C3 ✅ 20 个既有错误码补登记（目录 17→36），注入 `ZZZ_NOT_REGISTERED` exit 1，棘轮 0；C4 ✅ 两个工作流各加两步（`.github/workflows/build-android.yml:58`/`:61`、`.github/workflows/pr-check.yml:48`/`:51`），本地等价命令绿——**CI 首跑未验证**，见下；C5 ✅ 标记 + 回退清理，测试断言标记与 wrappedDek 均被清。
 - 死路：① 扫描器首版把「同文件内自用」算成未接线，26 条假阳性，改为定义文件内二次出现即视为已接线后收敛到 5 条；② 校验器的探针首版写在字符串里（`\'ZZZ…\'`），正则匹配不到，改成真实的 `code:` 字面量才复现；③ 07 目录那条记的是常量名 `codeBackupVersionUnsupported`，与线上 wire 值 `BACKUP_VERSION_UNSUPPORTED` 永远对不上——已按值登记。
 - 未验证：① ~~CI 里那两步的首跑~~ → 已补证（entry 6，run 50500678431 步骤 7/8 均 success）；② 真机升级路径（4.0.3 的回退已在单测覆盖，但没有在真机上走一遍）。
 
