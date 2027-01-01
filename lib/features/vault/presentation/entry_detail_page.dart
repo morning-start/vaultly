@@ -206,6 +206,7 @@ class _EntryDetailPageState extends ConsumerState<EntryDetailPage> {
     final textTheme = Theme.of(context).textTheme;
 
     return SizedBox(
+      width: double.infinity,
       height: AppTokens.navBarHeight,
       child: Stack(
         alignment: Alignment.center,

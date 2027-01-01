@@ -130,6 +130,7 @@ class _TrashPageState extends ConsumerState<TrashPage> {
     final colorScheme = Theme.of(context).colorScheme;
 
     return SizedBox(
+      width: double.infinity,
       height: AppTokens.navBarHeight,
       child: Stack(
         alignment: Alignment.center,

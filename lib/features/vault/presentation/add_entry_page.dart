@@ -385,6 +385,7 @@ class _AddEntryPageState extends ConsumerState<AddEntryPage> {
 
   Widget _buildNavBar(ColorScheme colorScheme, TextTheme textTheme) {
     return SizedBox(
+      width: double.infinity,
       height: AppTokens.navBarHeight,
       child: Stack(
         alignment: Alignment.center,
