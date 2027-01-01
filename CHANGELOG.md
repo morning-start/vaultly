@@ -5,6 +5,17 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，
 并且本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [4.2.0] - 2027-01-01
+
+### 新增
+- **恢复码「已使用」标记**
+  - 详情页的恢复码改为逐条展示，每行带复选框；勾选后文字变灰并加删除线，再次点击可取消
+  - 勾选状态随账号凭据整体加密持久化（`usedRecoveryCodes`），重新打开详情页或同步到其他设备后仍保留
+  - 编辑账号时保留仍存在的恢复码标记，并自动清理已删除码对应的旧标记
+
+### 测试
+- 新增账号凭据序列化、恢复码草稿保留逻辑与详情页勾选/取消/落盘回归测试；App 116 个用例 + 核心包 100 个用例全过
+
 ## [4.1.0] - 2027-01-01
 
 > ⚠ 本地数据与备份格式升级到 v3：升级后旧版客户端会拒绝读取（fail-closed），请把所有设备一起升级再同步。
@@ -366,7 +377,8 @@
 
 ---
 
-[未发布]: https://github.com/morning-start/vaultly/compare/v4.1.0...HEAD
+[未发布]: https://github.com/morning-start/vaultly/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/morning-start/vaultly/releases/tag/v4.2.0
 [4.1.0]: https://github.com/morning-start/vaultly/releases/tag/v4.1.0
 [4.0.1]: https://github.com/morning-start/vaultly/releases/tag/v4.0.1
 [3.0.0]: https://github.com/morning-start/vaultly/releases/tag/v3.0.0
